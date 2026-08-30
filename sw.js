@@ -1,5 +1,5 @@
 /* Binder — service worker : l'app s'ouvre hors-ligne. */
-const CACHE = 'binder-v1';
+const CACHE = 'binder-v2';
 const SHELL = [
   './', './index.html', './app.js', './manifest.webmanifest',
   './data/cards.json', './assets/icon.svg',
