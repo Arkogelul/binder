@@ -1,6 +1,15 @@
 /* Binder — service worker : l'app s'ouvre hors-ligne. */
-const CACHE = 'binder-v3.1.2';
+const CACHE = 'binder-v3.1.3';           // <- garder aligne avec APP_VERSION dans app.js
 const CV_CACHE = 'binder-opencv';        // gros modules de detection, gardes entre versions
+
+self.addEventListener('message', e => {
+  if (e.data === 'skipWaiting') self.skipWaiting();
+  if (e.data === 'version') {
+    const reply = { swCache: CACHE };
+    if (e.ports && e.ports[0]) e.ports[0].postMessage(reply);
+    else if (e.source) e.source.postMessage(reply);
+  }
+});
 const SHELL = [
   './', './index.html', './app.js', './manifest.webmanifest',
   './data/cards.json', './assets/icon.svg',

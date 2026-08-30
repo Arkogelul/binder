@@ -4,6 +4,8 @@
    collection.json est pousse dans un depot GitHub prive a chaque changement. */
 'use strict';
 
+const APP_VERSION = '3.1.3';        // <- garder aligne avec CACHE dans sw.js
+
 // ---------------------------------------------------------------- helpers
 const $  = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -756,7 +758,8 @@ function renderSet(){
 
   $('#s-owner').value = s.owner; $('#s-repo').value = s.repo; $('#s-path').value = s.path || 'collection.json';
   $('#s-token').value = s.token; $('#s-rate').value = d.rateJpyEur;
-  $('#stat-local').textContent = `${Object.keys(d.collections).length} collection(s) · maj ${d.updatedAt ? new Date(d.updatedAt).toLocaleString('fr-FR') : '—'}`;
+  $('#stat-local').textContent = `Binder v${APP_VERSION} · ${Object.keys(d.collections).length} collection(s) · maj ${d.updatedAt ? new Date(d.updatedAt).toLocaleString('fr-FR') : '—'}`;
+  paintSwStatus();
 }
 
 // ---------------------------------------------------------------- feuilles
@@ -867,6 +870,42 @@ function imgSlot(id, side, cap){
   return w;
 }
 
+// ---------------------------------------------------------------- version / mise a jour
+function swCacheName(){
+  const ctrl = navigator.serviceWorker && navigator.serviceWorker.controller;
+  if (!ctrl) return Promise.resolve('');
+  return new Promise(res => {
+    const ch = new MessageChannel();
+    ch.port1.onmessage = ev => res((ev.data && ev.data.swCache) || '');
+    try { ctrl.postMessage('version', [ch.port2]); } catch (_) { res(''); }
+    setTimeout(() => res(''), 800);
+  });
+}
+async function paintSwStatus(){
+  const e = $('#sw-status'); if (!e) return;
+  if (!('serviceWorker' in navigator)){ e.textContent = ''; return; }
+  try {
+    const reg = await navigator.serviceWorker.getRegistration();
+    const sw = await swCacheName();
+    const want = 'binder-v' + APP_VERSION;
+    if (reg && reg.waiting) e.textContent = 'Mise à jour prête — touche « Recharger la dernière version ».';
+    else if (sw && sw !== want) e.textContent = `⚠ service worker ${sw} alors que l'app est en v${APP_VERSION} — recharge.`;
+    else if (navigator.serviceWorker.controller) e.textContent = `hors-ligne actif · ${sw || 'sw ok'}`;
+    else e.textContent = 'chargé depuis le réseau (cache hors-ligne pas encore actif).';
+  } catch (_) { e.textContent = ''; }
+}
+async function forceUpdate(){
+  toast('Rechargement…');
+  try {
+    const regs = await navigator.serviceWorker.getRegistrations();
+    await Promise.all(regs.map(r => r.update().catch(() => {})));
+    for (const r of regs) if (r.waiting) r.waiting.postMessage('skipWaiting');
+    const keys = await caches.keys();
+    await Promise.all(keys.filter(k => k !== 'binder-opencv').map(k => caches.delete(k)));
+  } catch (_) {}
+  setTimeout(() => location.reload(), 300);
+}
+
 // ---------------------------------------------------------------- export / import / share
 function exportJSON(){
   const blob = new Blob([JSON.stringify(D(), null, 1)], { type: 'application/json' });
@@ -937,8 +976,10 @@ async function boot(){
   if (settings) state.settings = { path: 'collection.json', autoDetect: true, ...settings };
   state.sha = sha || null;
   applyScale();
+  $('#app-ver').textContent = 'v' + APP_VERSION;
 
   $('#nav').addEventListener('click', e => { const b = e.target.closest('button'); if (b) show(b.dataset.v); });
+  $('#btn-refresh').addEventListener('click', forceUpdate);
   $('#sync').addEventListener('click', () => sync(true));
   $('#coll-pick').addEventListener('change', e => { D().activeCollection = e.target.value; touch(); render(); });
   ['q', 'f-part', 'f-rar', 'f-stat'].forEach(id => $('#' + id).addEventListener('input', renderColl));
