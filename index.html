@@ -229,7 +229,7 @@
         <label class="opt"><input type="checkbox" id="opt-autodetect">
           D&eacute;tection auto + redressement perspective</label>
         <div class="hint" id="cv-status">Module OpenCV (~10&nbsp;Mo) t&eacute;l&eacute;charg&eacute; apr&egrave;s ta premi&egrave;re photo, puis gard&eacute; hors-ligne.</div>
-        <div class="hint">Coch&eacute; : les 4&nbsp;coins sont plac&eacute;s tout seuls sur la photo prise et le redressement est en vraie perspective. D&eacute;coch&eacute; : coins &agrave; placer &agrave; la main, redressement simple. Le <b>format des cartes</b> (cadre + sortie) se r&egrave;gle par collection, plus bas.</div>
+        <div class="hint">La photo est <b>toujours d&eacute;coup&eacute;e sur le cadre-guide</b> : tu peux Valider sans rien toucher. Si coch&eacute;, l'app essaie en plus de caler les 4&nbsp;coins pile sur la carte (max&nbsp;9&nbsp;s, sinon on garde le cadre) et redresse en vraie perspective. Le <b>format des cartes</b> se r&egrave;gle par collection, plus bas.</div>
       </div>
 
       <div class="set">
@@ -320,9 +320,9 @@
 
 <div id="cam">
   <div class="view">
-    <video id="cam-video" playsinline muted></video>
+    <video id="cam-video" playsinline autoplay muted></video>
     <div class="guide"><div class="frame" id="cam-frame"></div></div>
-    <div class="tip" id="cam-tip">Aligne la carte dans le cadre, puis touche Photo</div>
+    <div class="tip" id="cam-tip">Aligne la carte sur le cadre — c'est lui qui sert de découpe. Puis Photo.</div>
   </div>
   <div class="bar">
     <button id="cam-cancel">Annuler</button>

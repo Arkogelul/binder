@@ -166,7 +166,10 @@ function exportCanvas(cv){
 }
 
 // ---- ecran d'ajustement ----
-let adjSrc = null, adjPts = [], adjResolve = null;
+let adjSrc = null, adjPts = [], adjResolve = null, pendingGuide = null;
+const rectToQuad = r => [
+  { x: r.x, y: r.y }, { x: r.x + r.w, y: r.y },
+  { x: r.x + r.w, y: r.y + r.h }, { x: r.x, y: r.y + r.h }];
 function openAdjust(blob){
   return new Promise(resolve => {
     adjResolve = resolve;
@@ -175,7 +178,9 @@ function openAdjust(blob){
       adjSrc.getContext('2d').drawImage(img, 0, 0);
       $('#adjust').classList.add('open');
       layoutAdjust(true);
-      await tryAutoPlace();
+      const guide = pendingGuide; pendingGuide = null;
+      if (guide) setAdjPtsFromImage(rectToQuad(guide));
+      await tryAutoPlace(!!guide);
     }).catch(() => { toast('Image illisible'); resolve(null); });
   });
 }
@@ -186,18 +191,27 @@ function setAdjPtsFromImage(q){
 }
 function resetPts(){
   const { s, ox, oy } = adjSrc._disp, dw = adjSrc.width * s, dh = adjSrc.height * s;
-  const mx = dw * 0.06, my = dh * 0.05;
-  adjPts = [{ x: ox + mx, y: oy + my }, { x: ox + dw - mx, y: oy + my },
-    { x: ox + dw - mx, y: oy + dh - my }, { x: ox + mx, y: oy + dh - my }];
+  const r = cardRatio();
+  let fw = dw * 0.88, fh = fw / r;
+  if (fh > dh * 0.9){ fh = dh * 0.9; fw = fh * r; }
+  const x0 = ox + (dw - fw) / 2, y0 = oy + (dh - fh) / 2;
+  adjPts = [{ x: x0, y: y0 }, { x: x0 + fw, y: y0 }, { x: x0 + fw, y: y0 + fh }, { x: x0, y: y0 + fh }];
   drawHandles();
 }
-async function tryAutoPlace(){
+async function tryAutoPlace(haveGuide){
   const hint = $('#adj-hint');
-  if (!state.settings.autoDetect){ if (hint) hint.textContent = 'place les 4 coins de la carte'; return; }
+  if (!haveGuide && (!adjPts || adjPts.length !== 4)) resetPts();
+  const okMsg = haveGuide ? 'cadré sur le guide — Valider, ou ajuste les coins'
+    : 'Valider, ou ajuste les coins';
+  if (state.settings.autoDetect === false){ if (hint) hint.textContent = okMsg; return; }
   if (hint) hint.textContent = 'détection de la carte…';
-  const r = await autoDetect(adjSrc).catch(() => null);
-  if (r && r.quad){ setAdjPtsFromImage(r.quad); if (hint) hint.textContent = 'carte détectée — corrige si besoin'; }
-  else if (hint) hint.textContent = 'carte non détectée — place les 4 coins';
+  let r = null;
+  try { r = await Promise.race([autoDetect(adjSrc), new Promise(res => setTimeout(() => res(null), 12000))]); }
+  catch (_){ r = null; }
+  if (r && r.quad && (!haveGuide || (r.score || 0) >= 0.55)){
+    setAdjPtsFromImage(r.quad);
+    if (hint) hint.textContent = 'carte détectée — Valider, ou ajuste';
+  } else if (hint) hint.textContent = okMsg;
 }
 function layoutAdjust(reset){
   const stage = $('#adj-stage'), im = $('#adj-img');
@@ -244,14 +258,14 @@ function drawTri(ctx, src, sp, dp){
   const e = dp[0].x - a * sp[0].x - c * sp[0].y, f = dp[0].y - b * sp[0].x - d * sp[0].y;
   ctx.setTransform(a, b, c, d, e, f); ctx.drawImage(src, 0, 0); ctx.restore();
 }
-async function adjustWarp(){
+function adjustWarp(){
   const { s, ox, oy } = adjSrc._disp;
   const q = adjPts.map(p => ({ x: (p.x - ox) / s, y: (p.y - oy) / s }));     // coords image
   const w = Math.max(80, Math.round((dist(q[0], q[1]) + dist(q[3], q[2])) / 2));
   const h = Math.max(80, Math.round(w / cardRatio()));                       // ratio verrouille
-  if (state.settings.autoDetect === false) return affineWarp(q, w, h);       // module OpenCV desactive
+  if (!cvReady()) return affineWarp(q, w, h);        // OpenCV pas (encore) charge -> repli immediat
   try {
-    const cv = await ensureCv();
+    const cv = window.cv;
     const src = cv.imread(adjSrc), dst = new cv.Mat();
     const sTri = cv.matFromArray(4, 1, cv.CV_32FC2, [q[0].x, q[0].y, q[1].x, q[1].y, q[2].x, q[2].y, q[3].x, q[3].y]);
     const dTri = cv.matFromArray(4, 1, cv.CV_32FC2, [0, 0, w, 0, w, h, 0, h]);
@@ -304,29 +318,34 @@ const cardRatio = () => { const { w, h } = cardWH(); return h ? w / h : DEFAULT_
 let _cvP = null;
 const cvReady = () => !!(window.cv && window.cv.Mat);
 function setCvStatus(t){ const e = $('#cv-status'); if (e) e.textContent = t; }
+const CV_TIMEOUT = 45000;
 function ensureCv(){
   if (cvReady()) return Promise.resolve(window.cv);
   if (_cvP) return _cvP;
-  setCvStatus('téléchargement du module de détection (~10 Mo)…');
+  setCvStatus('téléchargement du module OpenCV (~10 Mo)…');
   _cvP = new Promise((resolve, reject) => {
+    let done = false;
+    const finish = (ok, v) => {
+      if (done) return; done = true;
+      clearInterval(poll); clearTimeout(timer);
+      ok ? resolve(v) : reject(v);
+    };
+    const check = () => { try { if (window.cv && window.cv.Mat) finish(true, window.cv); } catch (_) {} };
+    const poll = setInterval(check, 200);                       // avance quoi qu'il arrive
+    const timer = setTimeout(() => finish(false, new Error('OpenCV : délai dépassé')), CV_TIMEOUT);
     const s = document.createElement('script');
     s.src = 'assets/opencv/opencv.js'; s.async = true;
-    s.onerror = () => { _cvP = null; reject(new Error('OpenCV indisponible')); };
+    s.onerror = () => finish(false, new Error('OpenCV : téléchargement impossible'));
     s.onload = () => {
-      let n = 120;
-      const tick = () => {
-        const g = window.cv;
-        if (g && g.Mat) return resolve(g);
-        if (g && typeof g.then === 'function') return g.then(m => { window.cv = m; resolve(m); }, reject);
-        if (g && !g._hk){ g._hk = 1; g.onRuntimeInitialized = () => resolve(window.cv); }
-        if (--n <= 0) return reject(new Error('OpenCV init timeout'));
-        setTimeout(tick, 100);
-      };
-      tick();
+      try {
+        const M = window.cv;
+        if (M && typeof M === 'object' && !M.Mat) { try { M.onRuntimeInitialized = check; } catch (_) {} }
+      } catch (_) {}
+      check();
     };
     document.head.appendChild(s);
-  }).then(m => { setCvStatus('module de détection prêt — gardé hors-ligne.'); return m; })
-    .catch(e => { _cvP = null; setCvStatus('module non chargé : ' + e.message); throw e; });
+  }).then(m => { setCvStatus('module OpenCV prêt — gardé hors-ligne.'); return m; })
+    .catch(e => { _cvP = null; setCvStatus(String((e && e.message) || e)); throw e; });
   return _cvP;
 }
 
@@ -384,7 +403,7 @@ function _houghQuad(edges, W, H){
   const c = [inter(T, L), inter(T, R), inter(Bt, R), inter(Bt, L)];
   return c.every(Boolean) ? orderQuad(c) : null;
 }
-function cvDetectQuad(srcCanvas, work = 900){
+function cvDetectQuad(srcCanvas, work = 760){
   if (!cvReady()) return null;
   const cv = window.cv, ratio = cardRatio();
   const scale = Math.min(1, work / Math.max(srcCanvas.width, srcCanvas.height));
@@ -409,7 +428,7 @@ function cvDetectQuad(srcCanvas, work = 900){
       }
       approx.delete(); c.delete();
     }
-    if (!best || bestScore < 0.5){
+    if (!best){                                       // Hough seulement en dernier recours (lent)
       const hq = _houghQuad(edges, W, H), sc = hq ? quadScore(hq, W, H, ratio) : 0;
       if (sc > bestScore){ bestScore = sc; best = hq; }
     }
@@ -454,10 +473,21 @@ function stopCam(){
   const v = $('#cam-video'); if (v) v.srcObject = null;
   $('#cam').classList.remove('open');
 }
+function guideToSource(v){                            // rect du cadre-guide -> pixels source
+  const view = $('#cam .view').getBoundingClientRect();
+  const fr = $('#cam-frame').getBoundingClientRect();
+  const sc = Math.max(view.width / v.videoWidth, view.height / v.videoHeight);  // object-fit: cover
+  const dx = (view.width - v.videoWidth * sc) / 2, dy = (view.height - v.videoHeight * sc) / 2;
+  const x = ((fr.left - view.left) - dx) / sc, y = ((fr.top - view.top) - dy) / sc;
+  const w = fr.width / sc, h = fr.height / sc;
+  const X = Math.max(0, Math.min(v.videoWidth - 4, x)), Y = Math.max(0, Math.min(v.videoHeight - 4, y));
+  return { x: X, y: Y, w: Math.min(v.videoWidth - X, w), h: Math.min(v.videoHeight - Y, h) };
+}
 function camCapture(){
   const v = $('#cam-video'); if (!v || !v.videoWidth){ toast('Caméra pas prête'); return; }
   const c = canvas(v.videoWidth, v.videoHeight);
   c.getContext('2d').drawImage(v, 0, 0);
+  try { pendingGuide = guideToSource(v); } catch (_) { pendingGuide = null; }
   const t = camTarget;
   stopCam();
   c.toBlob(b => { if (b && t) ingestImage(t.id, t.side, b); }, 'image/jpeg', 0.92);
