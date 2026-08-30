@@ -4,7 +4,7 @@
    collection.json est pousse dans un depot GitHub prive a chaque changement. */
 'use strict';
 
-const APP_VERSION = '3.1.3';        // <- garder aligne avec CACHE dans sw.js
+const APP_VERSION = '3.1.4';        // <- garder aligne avec CACHE dans sw.js
 
 // ---------------------------------------------------------------- helpers
 const $  = (s, r = document) => r.querySelector(s);
@@ -63,7 +63,7 @@ const DB = {
 };
 
 // ---------------------------------------------------------------- state / modele
-const state = { view: 'coll', data: null, settings: { owner: '', repo: '', path: 'collection.json', token: '', autoDetect: true }, sha: null, dirty: false, imgURL: {} };
+const state = { view: 'coll', data: null, settings: { owner: '', repo: '', path: 'collection.json', token: '', detectOn: false }, sha: null, dirty: false, imgURL: {} };
 const D  = () => state.data;
 const CC = () => D().collections[D().activeCollection] || { name: '?', parts: [], rarities: [], cards: [], items: {} };
 const cards = () => CC().cards;
@@ -205,8 +205,8 @@ async function tryAutoPlace(haveGuide){
   if (!haveGuide && (!adjPts || adjPts.length !== 4)) resetPts();
   const okMsg = haveGuide ? 'cadré sur le guide — Valider, ou ajuste les coins'
     : 'Valider, ou ajuste les coins';
-  if (state.settings.autoDetect === false){ if (hint) hint.textContent = okMsg; return; }
-  if (hint) hint.textContent = 'détection de la carte…';
+  if (!state.settings.detectOn){ if (hint) hint.textContent = okMsg; return; }   // OpenCV jamais charge tout seul
+  if (hint) hint.textContent = 'détection des bords…';
   let r = null;
   try { r = await Promise.race([autoDetect(adjSrc), new Promise(res => setTimeout(() => res(null), 12000))]); }
   catch (_){ r = null; }
@@ -214,6 +214,17 @@ async function tryAutoPlace(haveGuide){
     setAdjPtsFromImage(r.quad);
     if (hint) hint.textContent = 'carte détectée — Valider, ou ajuste';
   } else if (hint) hint.textContent = okMsg;
+}
+async function manualDetect(){                     // bouton "Detecter" : accepte la pause de chargement
+  const hint = $('#adj-hint');
+  if (!cvReady()){
+    if (!confirm('Charger le module OpenCV (~10 Mo) ? L\'app peut se figer quelques secondes le temps du chargement.')) return;
+  }
+  if (hint) hint.textContent = cvReady() ? 'détection des bords…' : 'chargement du module puis détection… (peut figer)';
+  let r = null;
+  try { await ensureCv(); r = cvDetectQuad(adjSrc); } catch (e){ console.warn(e); if (hint) hint.textContent = 'module OpenCV non chargé — ajuste à la main'; return; }
+  if (r && r.quad){ setAdjPtsFromImage(r.quad); if (hint) hint.textContent = 'bords détectés — Valider, ou ajuste'; }
+  else if (hint) hint.textContent = 'bords non trouvés — ajuste à la main';
 }
 function layoutAdjust(reset){
   const stage = $('#adj-stage'), im = $('#adj-img');
@@ -444,7 +455,7 @@ function cvDetectQuad(srcCanvas, work = 760){
 async function detectD(/* srcCanvas */){ return null; }
 
 async function autoDetect(srcCanvas){
-  if (!state.settings.autoDetect) return null;
+  if (!state.settings.detectOn) return null;
   let c = null;
   try { await ensureCv(); c = cvDetectQuad(srcCanvas); } catch (e){ console.warn(e); }
   if (c && c.score >= 0.6) return c;
@@ -753,7 +764,7 @@ function renderSet(){
   });
   if (!(d.places || []).length) pb.append(el('div', { class: 'hint', text: 'Aucun lieu.' }));
 
-  $('#opt-autodetect').checked = s.autoDetect !== false;
+  $('#opt-autodetect').checked = !!s.detectOn;
   if (cvReady()) setCvStatus('module de détection prêt — gardé hors-ligne.');
 
   $('#s-owner').value = s.owner; $('#s-repo').value = s.repo; $('#s-path').value = s.path || 'collection.json';
@@ -895,15 +906,14 @@ async function paintSwStatus(){
   } catch (_) { e.textContent = ''; }
 }
 async function forceUpdate(){
-  toast('Rechargement…');
+  toast('Rechargement propre…');
   try {
-    const regs = await navigator.serviceWorker.getRegistrations();
-    await Promise.all(regs.map(r => r.update().catch(() => {})));
-    for (const r of regs) if (r.waiting) r.waiting.postMessage('skipWaiting');
     const keys = await caches.keys();
     await Promise.all(keys.filter(k => k !== 'binder-opencv').map(k => caches.delete(k)));
+    const regs = await navigator.serviceWorker.getRegistrations();
+    await Promise.all(regs.map(r => r.unregister().catch(() => {})));   // SW reinstalle a neuf au reload
   } catch (_) {}
-  setTimeout(() => location.reload(), 300);
+  setTimeout(() => location.reload(), 250);
 }
 
 // ---------------------------------------------------------------- export / import / share
@@ -973,7 +983,8 @@ async function boot(){
   try { SEED = await (await fetch('data/cards.json', { cache: 'reload' })).json(); } catch { SEED = null; }
   const [saved, settings, sha] = await Promise.all([DB.get('kv', 'collection'), DB.get('kv', 'settings'), DB.get('kv', 'sha')]);
   state.data = migrate(saved || null);
-  if (settings) state.settings = { path: 'collection.json', autoDetect: true, ...settings };
+  if (settings) state.settings = { path: 'collection.json', ...settings };
+  state.settings.detectOn = state.settings.detectOn === true;   // OpenCV desactive par defaut (evite le gel)
   state.sha = sha || null;
   applyScale();
   $('#app-ver').textContent = 'v' + APP_VERSION;
@@ -1000,16 +1011,16 @@ async function boot(){
   ['s-owner', 's-repo', 's-path', 's-token'].forEach(id => $('#' + id).addEventListener('change', saveSettings));
   $('#s-rate').addEventListener('change', () => { D().rateJpyEur = +$('#s-rate').value || 0.0061; touch(); render(); });
   $('#opt-autodetect').addEventListener('change', e => {
-    state.settings.autoDetect = e.target.checked;
+    state.settings.detectOn = e.target.checked;
     DB.set('kv', 'settings', state.settings);
-    if (e.target.checked) ensureCv().catch(() => {});
+    if (e.target.checked){ toast('Le module OpenCV se chargera à la prochaine photo (peut figer quelques secondes).'); }
   });
 
   $('#adj-cancel').addEventListener('click', () => closeAdjust(null));
   $('#adj-skip').addEventListener('click', async () => closeAdjust(await exportCanvas(adjSrc)));
   $('#adj-ok').addEventListener('click', async () => closeAdjust(await exportCanvas(await adjustWarp())));
   $('#adj-rot').addEventListener('click', adjustRotate);
-  $('#adj-redetect').addEventListener('click', () => tryAutoPlace());
+  $('#adj-redetect').addEventListener('click', manualDetect);
   $('#adj-full').addEventListener('click', resetPts);
   $('#cam-cancel').addEventListener('click', stopCam);
   $('#cam-shot').addEventListener('click', camCapture);

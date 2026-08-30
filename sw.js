@@ -1,5 +1,5 @@
 /* Binder — service worker : l'app s'ouvre hors-ligne. */
-const CACHE = 'binder-v3.1.3';           // <- garder aligne avec APP_VERSION dans app.js
+const CACHE = 'binder-v3.1.4';           // <- garder aligne avec APP_VERSION dans app.js
 const CV_CACHE = 'binder-opencv';        // gros modules de detection, gardes entre versions
 
 self.addEventListener('message', e => {

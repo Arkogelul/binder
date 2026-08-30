@@ -228,10 +228,11 @@
 
       <div class="set">
         <h3>Photo des cartes</h3>
+        <div class="hint">Par d&eacute;faut : tu alignes la carte sur le cadre, tu touches Photo, l'image est <b>d&eacute;coup&eacute;e sur le cadre</b> au format de la collection. Tu Valides, c'est fini &mdash; aucun r&eacute;glage de coins, aucun t&eacute;l&eacute;chargement.</div>
         <label class="opt"><input type="checkbox" id="opt-autodetect">
-          D&eacute;tection auto + redressement perspective</label>
-        <div class="hint" id="cv-status">Module OpenCV (~10&nbsp;Mo) t&eacute;l&eacute;charg&eacute; apr&egrave;s ta premi&egrave;re photo, puis gard&eacute; hors-ligne.</div>
-        <div class="hint">La photo est <b>toujours d&eacute;coup&eacute;e sur le cadre-guide</b> : tu peux Valider sans rien toucher. Si coch&eacute;, l'app essaie en plus de caler les 4&nbsp;coins pile sur la carte (max&nbsp;9&nbsp;s, sinon on garde le cadre) et redresse en vraie perspective. Le <b>format des cartes</b> se r&egrave;gle par collection, plus bas.</div>
+          D&eacute;tection auto des bords (OpenCV)</label>
+        <div class="hint" id="cv-status">Coch&eacute; : l'app cale en plus les 4&nbsp;coins pile sur la carte et redresse en perspective. N&eacute;cessite le module OpenCV (~10&nbsp;Mo), t&eacute;l&eacute;charg&eacute; &agrave; la 1<sup>re</sup> utilisation &mdash; <b>l'app peut se figer quelques secondes ce jour-l&agrave;</b>. D&eacute;conseill&eacute; si ton t&eacute;l&eacute;phone est modeste.</div>
+        <div class="hint">Tu peux aussi lancer la d&eacute;tection ponctuellement avec le bouton <b>&#8635;&nbsp;D&eacute;tecter</b> de l'&eacute;cran de recadrage. Le <b>format des cartes</b> se r&egrave;gle par collection, plus bas.</div>
       </div>
 
       <div class="set">
