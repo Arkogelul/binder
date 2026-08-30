@@ -61,7 +61,7 @@ const DB = {
 };
 
 // ---------------------------------------------------------------- state / modele
-const state = { view: 'coll', data: null, settings: { owner: '', repo: '', path: 'collection.json', token: '' }, sha: null, dirty: false, imgURL: {} };
+const state = { view: 'coll', data: null, settings: { owner: '', repo: '', path: 'collection.json', token: '', autoDetect: true }, sha: null, dirty: false, imgURL: {} };
 const D  = () => state.data;
 const CC = () => D().collections[D().activeCollection] || { name: '?', parts: [], rarities: [], cards: [], items: {} };
 const cards = () => CC().cards;
@@ -170,13 +170,34 @@ let adjSrc = null, adjPts = [], adjResolve = null;
 function openAdjust(blob){
   return new Promise(resolve => {
     adjResolve = resolve;
-    loadImg(URL.createObjectURL(blob)).then(img => {
+    loadImg(URL.createObjectURL(blob)).then(async img => {
       adjSrc = canvas(img.naturalWidth, img.naturalHeight);
       adjSrc.getContext('2d').drawImage(img, 0, 0);
       $('#adjust').classList.add('open');
       layoutAdjust(true);
+      await tryAutoPlace();
     }).catch(() => { toast('Image illisible'); resolve(null); });
   });
+}
+function setAdjPtsFromImage(q){
+  const { s, ox, oy } = adjSrc._disp;
+  adjPts = q.map(p => ({ x: ox + p.x * s, y: oy + p.y * s }));
+  drawHandles();
+}
+function resetPts(){
+  const { s, ox, oy } = adjSrc._disp, dw = adjSrc.width * s, dh = adjSrc.height * s;
+  const mx = dw * 0.06, my = dh * 0.05;
+  adjPts = [{ x: ox + mx, y: oy + my }, { x: ox + dw - mx, y: oy + my },
+    { x: ox + dw - mx, y: oy + dh - my }, { x: ox + mx, y: oy + dh - my }];
+  drawHandles();
+}
+async function tryAutoPlace(){
+  const hint = $('#adj-hint');
+  if (!state.settings.autoDetect){ if (hint) hint.textContent = 'place les 4 coins de la carte'; return; }
+  if (hint) hint.textContent = 'détection de la carte…';
+  const r = await autoDetect(adjSrc).catch(() => null);
+  if (r && r.quad){ setAdjPtsFromImage(r.quad); if (hint) hint.textContent = 'carte détectée — corrige si besoin'; }
+  else if (hint) hint.textContent = 'carte non détectée — place les 4 coins';
 }
 function layoutAdjust(reset){
   const stage = $('#adj-stage'), im = $('#adj-img');
@@ -223,22 +244,38 @@ function drawTri(ctx, src, sp, dp){
   const e = dp[0].x - a * sp[0].x - c * sp[0].y, f = dp[0].y - b * sp[0].x - d * sp[0].y;
   ctx.setTransform(a, b, c, d, e, f); ctx.drawImage(src, 0, 0); ctx.restore();
 }
-function adjustWarp(){
+async function adjustWarp(){
   const { s, ox, oy } = adjSrc._disp;
-  const q = adjPts.map(p => ({ x: (p.x - ox) / s, y: (p.y - oy) / s }));
-  const w = Math.max(60, Math.round((dist(q[0], q[1]) + dist(q[3], q[2])) / 2));
-  const h = Math.max(60, Math.round((dist(q[0], q[3]) + dist(q[1], q[2])) / 2));
-  const cv = canvas(w, h), ctx = cv.getContext('2d'); ctx.imageSmoothingQuality = 'high';
+  const q = adjPts.map(p => ({ x: (p.x - ox) / s, y: (p.y - oy) / s }));     // coords image
+  const w = Math.max(80, Math.round((dist(q[0], q[1]) + dist(q[3], q[2])) / 2));
+  const h = Math.max(80, Math.round(w / CARD_RATIO));                        // ratio verrouille
+  try {
+    const cv = await ensureCv();
+    const src = cv.imread(adjSrc), dst = new cv.Mat();
+    const sTri = cv.matFromArray(4, 1, cv.CV_32FC2, [q[0].x, q[0].y, q[1].x, q[1].y, q[2].x, q[2].y, q[3].x, q[3].y]);
+    const dTri = cv.matFromArray(4, 1, cv.CV_32FC2, [0, 0, w, 0, w, h, 0, h]);
+    const M = cv.getPerspectiveTransform(sTri, dTri);
+    cv.warpPerspective(src, dst, M, new cv.Size(w, h));
+    const out = canvas(w, h); cv.imshow(out, dst);
+    src.delete(); dst.delete(); sTri.delete(); dTri.delete(); M.delete();
+    return out;
+  } catch (e) {
+    console.warn('warpPerspective indisponible, repli affine', e);
+    return affineWarp(q, w, h);
+  }
+}
+function affineWarp(q, w, h){                        // repli : 2 triangles (ancienne methode)
+  const cv2 = canvas(w, h), ctx = cv2.getContext('2d'); ctx.imageSmoothingQuality = 'high';
   const P = [{ x: 0, y: 0 }, { x: w, y: 0 }, { x: w, y: h }, { x: 0, y: h }];
   drawTri(ctx, adjSrc, [q[0], q[1], q[2]], [P[0], P[1], P[2]]);
   drawTri(ctx, adjSrc, [q[0], q[2], q[3]], [P[0], P[2], P[3]]);
   ctx.setTransform(1, 0, 0, 1, 0, 0);
-  return cv;
+  return cv2;
 }
 function adjustRotate(){
   const r = canvas(adjSrc.height, adjSrc.width), c = r.getContext('2d');
   c.translate(r.width, 0); c.rotate(Math.PI / 2); c.drawImage(adjSrc, 0, 0);
-  adjSrc = r; layoutAdjust(true);
+  adjSrc = r; layoutAdjust(true); tryAutoPlace();
 }
 function closeAdjust(result){ $('#adjust').classList.remove('open'); const r = adjResolve; adjResolve = null; adjSrc = null; r && r(result || null); }
 async function ingestImage(id, side, blob){
@@ -251,6 +288,182 @@ async function pasteImageTo(id, side){
     for (const it of items){ const t = it.types.find(x => x.startsWith('image/')); if (t) return ingestImage(id, side, await it.getType(t)); }
     toast('Aucune image dans le presse-papier');
   } catch { toast('Collage refusé — utilise l\'appareil photo'); }
+}
+
+// ---------------------------------------------------------------- detection carte (A + C + D)
+const CARD_RATIO = 52.5 / 79;                    // largeur / hauteur — carddass Super Battle
+let _cvP = null;
+const cvReady = () => !!(window.cv && window.cv.Mat);
+function setCvStatus(t){ const e = $('#cv-status'); if (e) e.textContent = t; }
+function ensureCv(){
+  if (cvReady()) return Promise.resolve(window.cv);
+  if (_cvP) return _cvP;
+  setCvStatus('téléchargement du module de détection (~10 Mo)…');
+  _cvP = new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = 'assets/opencv/opencv.js'; s.async = true;
+    s.onerror = () => { _cvP = null; reject(new Error('OpenCV indisponible')); };
+    s.onload = () => {
+      let n = 120;
+      const tick = () => {
+        const g = window.cv;
+        if (g && g.Mat) return resolve(g);
+        if (g && typeof g.then === 'function') return g.then(m => { window.cv = m; resolve(m); }, reject);
+        if (g && !g._hk){ g._hk = 1; g.onRuntimeInitialized = () => resolve(window.cv); }
+        if (--n <= 0) return reject(new Error('OpenCV init timeout'));
+        setTimeout(tick, 100);
+      };
+      tick();
+    };
+    document.head.appendChild(s);
+  }).then(m => { setCvStatus('module de détection prêt — gardé hors-ligne.'); return m; })
+    .catch(e => { _cvP = null; setCvStatus('module non chargé : ' + e.message); throw e; });
+  return _cvP;
+}
+
+function orderQuad(p){                             // -> [tl, tr, br, bl]
+  const bySum = [...p].sort((a, b) => (a.x + a.y) - (b.x + b.y));
+  const byDif = [...p].sort((a, b) => (a.y - a.x) - (b.y - b.x));
+  return [bySum[0], byDif[0], bySum[3], byDif[3]];
+}
+function polyArea(q){ let a = 0; for (let i = 0; i < q.length; i++){ const j = (i + 1) % q.length; a += q[i].x * q[j].y - q[j].x * q[i].y; } return Math.abs(a) / 2; }
+function quadScore(q, W, H){
+  if (!q || q.length !== 4 || q.some(p => !isFinite(p.x) || !isFinite(p.y))) return 0;
+  const w = (dist(q[0], q[1]) + dist(q[3], q[2])) / 2;
+  const h = (dist(q[0], q[3]) + dist(q[1], q[2])) / 2;
+  if (w < 24 || h < 24) return 0;
+  const arScore = Math.max(0, 1 - Math.abs(w / h - CARD_RATIO) / CARD_RATIO);
+  const frac = polyArea(q) / (W * H);
+  const areaScore = frac < 0.08 ? frac / 0.08 : Math.max(0, Math.min(1, (0.98 - frac) / 0.6 + 0.25));
+  let ang = 0;
+  for (let i = 0; i < 4; i++){
+    const a = q[(i + 3) % 4], b = q[i], c = q[(i + 1) % 4];
+    const v1 = { x: a.x - b.x, y: a.y - b.y }, v2 = { x: c.x - b.x, y: c.y - b.y };
+    ang += Math.abs((v1.x * v2.x + v1.y * v2.y) / ((Math.hypot(v1.x, v1.y) * Math.hypot(v2.x, v2.y)) || 1));
+  }
+  const rectScore = Math.max(0, 1 - ang / 4 / 0.5);
+  return 0.5 * arScore + 0.2 * areaScore + 0.3 * rectScore;
+}
+function _matToQuad(approx){
+  const p = [];
+  for (let i = 0; i < 4; i++) p.push({ x: approx.data32S[i * 2], y: approx.data32S[i * 2 + 1] });
+  return orderQuad(p);
+}
+function _houghQuad(edges, W, H){
+  const cv = window.cv, lines = new cv.Mat();
+  const minLen = Math.min(W, H) * 0.35;
+  cv.HoughLinesP(edges, lines, 1, Math.PI / 180, Math.round(minLen), minLen, 24);
+  const hor = [], ver = [];
+  for (let i = 0; i < lines.rows; i++){
+    const x1 = lines.data32S[i * 4], y1 = lines.data32S[i * 4 + 1], x2 = lines.data32S[i * 4 + 2], y2 = lines.data32S[i * 4 + 3];
+    const a = Math.abs(Math.atan2(y2 - y1, x2 - x1) * 180 / Math.PI);
+    const seg = { x1, y1, x2, y2, mid: (y1 + y2) / 2, midx: (x1 + x2) / 2 };
+    if (a < 25 || a > 155) hor.push(seg);
+    else if (Math.abs(a - 90) < 25) ver.push(seg);
+  }
+  lines.delete();
+  if (hor.length < 2 || ver.length < 2) return null;
+  hor.sort((p, q) => p.mid - q.mid); ver.sort((p, q) => p.midx - q.midx);
+  const inter = (A, B) => {
+    const d = (A.x1 - A.x2) * (B.y1 - B.y2) - (A.y1 - A.y2) * (B.x1 - B.x2);
+    if (!d) return null;
+    const t = ((A.x1 - B.x1) * (B.y1 - B.y2) - (A.y1 - B.y1) * (B.x1 - B.x2)) / d;
+    return { x: A.x1 + t * (A.x2 - A.x1), y: A.y1 + t * (A.y2 - A.y1) };
+  };
+  const T = hor[0], Bt = hor[hor.length - 1], L = ver[0], R = ver[ver.length - 1];
+  const c = [inter(T, L), inter(T, R), inter(Bt, R), inter(Bt, L)];
+  return c.every(Boolean) ? orderQuad(c) : null;
+}
+function cvDetectQuad(srcCanvas, work = 900){
+  if (!cvReady()) return null;
+  const cv = window.cv;
+  const scale = Math.min(1, work / Math.max(srcCanvas.width, srcCanvas.height));
+  const W = Math.round(srcCanvas.width * scale), H = Math.round(srcCanvas.height * scale);
+  const small = canvas(W, H); small.getContext('2d').drawImage(srcCanvas, 0, 0, W, H);
+  const src = cv.imread(small), gray = new cv.Mat(), edges = new cv.Mat();
+  const contours = new cv.MatVector(), hier = new cv.Mat();
+  let best = null, bestScore = 0;
+  try {
+    cv.cvtColor(src, gray, cv.COLOR_RGBA2GRAY);
+    cv.GaussianBlur(gray, gray, new cv.Size(5, 5), 0);
+    cv.Canny(gray, edges, 60, 180);
+    const k = cv.getStructuringElement(cv.MORPH_RECT, new cv.Size(3, 3));
+    cv.dilate(edges, edges, k); k.delete();
+    cv.findContours(edges, contours, hier, cv.RETR_LIST, cv.CHAIN_APPROX_SIMPLE);
+    for (let i = 0; i < contours.size(); i++){
+      const c = contours.get(i), peri = cv.arcLength(c, true), approx = new cv.Mat();
+      cv.approxPolyDP(c, approx, 0.02 * peri, true);
+      if (approx.rows === 4 && cv.isContourConvex(approx)){
+        const q = _matToQuad(approx), sc = quadScore(q, W, H);
+        if (sc > bestScore){ bestScore = sc; best = q; }
+      }
+      approx.delete(); c.delete();
+    }
+    if (!best || bestScore < 0.5){
+      const hq = _houghQuad(edges, W, H), sc = hq ? quadScore(hq, W, H) : 0;
+      if (sc > bestScore){ bestScore = sc; best = hq; }
+    }
+  } catch (e){ console.warn('cvDetectQuad', e); }
+  src.delete(); gray.delete(); edges.delete(); contours.delete(); hier.delete();
+  if (!best) return null;
+  return { quad: best.map(p => ({ x: p.x / scale, y: p.y / scale })), score: bestScore, via: 'C' };
+}
+
+// --- D : emplacement du modele ML (charpente ; le modele sera branche ici) ---
+async function detectD(/* srcCanvas */){ return null; }
+
+async function autoDetect(srcCanvas){
+  if (!state.settings.autoDetect) return null;
+  let c = null;
+  try { await ensureCv(); c = cvDetectQuad(srcCanvas); } catch (e){ console.warn(e); }
+  if (c && c.score >= 0.6) return c;
+  let d = null;
+  try { d = await detectD(srcCanvas); } catch (e){ console.warn(e); }
+  const best = [c, d].filter(Boolean).sort((a, b) => b.score - a.score)[0];
+  return best && best.score >= 0.42 ? best : null;
+}
+
+// ---- capture avec cadre-guide (A) ----
+let camStream = null, camTarget = null, camTimer = null, camLock = 0;
+async function openCamera(id, side){
+  if (!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)){ toast('Caméra indisponible'); return; }
+  camTarget = { id, side }; camLock = 0;
+  try {
+    camStream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
+  } catch (e){ toast('Accès caméra refusé'); return; }
+  const v = $('#cam-video'); v.srcObject = camStream;
+  try { await v.play(); } catch {}
+  $('#cam').classList.add('open');
+  if (state.settings.autoDetect) ensureCv().then(camAutoStart).catch(() => {});
+}
+function camAutoStart(){
+  clearInterval(camTimer);
+  camTimer = setInterval(() => {
+    if (!$('#cam').classList.contains('open')){ clearInterval(camTimer); return; }
+    if (!$('#cam-auto').checked || !cvReady()){ $('#cam').classList.remove('locked'); return; }
+    const v = $('#cam-video'); if (!v.videoWidth) return;
+    const gw = Math.min(480, v.videoWidth), gh = Math.round(gw * v.videoHeight / v.videoWidth);
+    const g = canvas(gw, gh); g.getContext('2d').drawImage(v, 0, 0, gw, gh);
+    const r = cvDetectQuad(g, 480), good = !!(r && r.score >= 0.62);
+    $('#cam').classList.toggle('locked', good);
+    camLock = good ? camLock + 1 : 0;
+    if (camLock >= 3) camCapture();
+  }, 320);
+}
+function stopCam(){
+  clearInterval(camTimer); camTimer = null;
+  if (camStream){ camStream.getTracks().forEach(t => t.stop()); camStream = null; }
+  const v = $('#cam-video'); if (v) v.srcObject = null;
+  $('#cam').classList.remove('open', 'locked');
+}
+function camCapture(){
+  const v = $('#cam-video'); if (!v || !v.videoWidth) return;
+  const c = canvas(v.videoWidth, v.videoHeight);
+  c.getContext('2d').drawImage(v, 0, 0);
+  const t = camTarget;
+  stopCam();
+  c.toBlob(b => { if (b && t) ingestImage(t.id, t.side, b); }, 'image/jpeg', 0.92);
 }
 
 // ---------------------------------------------------------------- sync GitHub
@@ -491,6 +704,9 @@ function renderSet(){
   });
   if (!(d.places || []).length) pb.append(el('div', { class: 'hint', text: 'Aucun lieu.' }));
 
+  $('#opt-autodetect').checked = s.autoDetect !== false;
+  if (cvReady()) setCvStatus('module de détection prêt — gardé hors-ligne.');
+
   $('#s-owner').value = s.owner; $('#s-repo').value = s.repo; $('#s-path').value = s.path || 'collection.json';
   $('#s-token').value = s.token; $('#s-rate').value = d.rateJpyEur;
   $('#stat-local').textContent = `${Object.keys(d.collections).length} collection(s) · maj ${d.updatedAt ? new Date(d.updatedAt).toLocaleString('fr-FR') : '—'}`;
@@ -591,12 +807,14 @@ function field(label, type, val, cb){
 function imgSlot(id, side, cap){
   const w = el('div', { class: 'imgslot' });
   const box = el('div', { class: 'box', text: 'ajouter' });
-  const inp = el('input', { type: 'file', accept: 'image/*', capture: 'environment' });
+  const inp = el('input', { type: 'file', accept: 'image/*' });
   imgURL(id, side).then(u => { if (u){ box.textContent = ''; box.style.backgroundImage = `url(${u})`; } });
-  box.onclick = () => inp.click();
+  const camOK = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+  box.onclick = () => (camOK ? openCamera(id, side) : inp.click());
   inp.onchange = () => inp.files[0] && ingestImage(id, side, inp.files[0]);
   w.append(box, inp, el('div', { class: 'cap', text: cap }),
     el('div', { class: 'acts' },
+      camOK ? el('button', { text: 'Fichier', onclick: () => inp.click() }) : null,
       el('button', { text: 'Coller', onclick: () => pasteImageTo(id, side) }),
       el('button', { text: 'retirer', onclick: async () => { await delImage(id, side); openSheet(id); render(); } })));
   return w;
@@ -665,7 +883,7 @@ async function boot(){
   try { SEED = await (await fetch('data/cards.json', { cache: 'reload' })).json(); } catch { SEED = null; }
   const [saved, settings, sha] = await Promise.all([DB.get('kv', 'collection'), DB.get('kv', 'settings'), DB.get('kv', 'sha')]);
   state.data = migrate(saved || null);
-  if (settings) state.settings = { path: 'collection.json', ...settings };
+  if (settings) state.settings = { path: 'collection.json', autoDetect: true, ...settings };
   state.sha = sha || null;
   applyScale();
 
@@ -683,17 +901,27 @@ async function boot(){
   $('#seed-sb').addEventListener('click', importSuperBattle);
   $('#add-place').addEventListener('click', () => { const v = $('#new-place').value; if (v.trim()){ addPlace(v); $('#new-place').value = ''; renderSet(); } });
   const saveSettings = () => {
-    state.settings = { owner: $('#s-owner').value.trim(), repo: $('#s-repo').value.trim(),
+    state.settings = { ...state.settings, owner: $('#s-owner').value.trim(), repo: $('#s-repo').value.trim(),
       path: $('#s-path').value.trim() || 'collection.json', token: $('#s-token').value.trim() };
     DB.set('kv', 'settings', state.settings); paintSync();
   };
   ['s-owner', 's-repo', 's-path', 's-token'].forEach(id => $('#' + id).addEventListener('change', saveSettings));
   $('#s-rate').addEventListener('change', () => { D().rateJpyEur = +$('#s-rate').value || 0.0061; touch(); render(); });
+  $('#opt-autodetect').addEventListener('change', e => {
+    state.settings.autoDetect = e.target.checked;
+    DB.set('kv', 'settings', state.settings);
+    if (e.target.checked) ensureCv().catch(() => {});
+  });
 
   $('#adj-cancel').addEventListener('click', () => closeAdjust(null));
   $('#adj-skip').addEventListener('click', async () => closeAdjust(await exportCanvas(adjSrc)));
-  $('#adj-ok').addEventListener('click', async () => closeAdjust(await exportCanvas(adjustWarp())));
+  $('#adj-ok').addEventListener('click', async () => closeAdjust(await exportCanvas(await adjustWarp())));
   $('#adj-rot').addEventListener('click', adjustRotate);
+  $('#adj-redetect').addEventListener('click', () => tryAutoPlace());
+  $('#adj-full').addEventListener('click', resetPts);
+  $('#cam-cancel').addEventListener('click', stopCam);
+  $('#cam-shot').addEventListener('click', camCapture);
+  $('#cam-auto').addEventListener('change', e => { if (e.target.checked) camAutoStart(); else $('#cam').classList.remove('locked'); });
   addEventListener('resize', () => { if ($('#adjust').classList.contains('open')) layoutAdjust(false); });
 
   window.addEventListener('online', () => { paintSync(); sync(); });

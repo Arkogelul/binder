@@ -20,9 +20,12 @@ qu'il y a du réseau.
   globale et par partie. Bouton **Ajouter une carte**.
 - **Fiche carte** (tap sur une ligne) : possession, exemplaires, état
   (parfait / bon / mauvais), priorité wishlist, prix d'achat (¥ + € via un taux
-  réglable), lieu d'achat (liste réutilisable), notes, **photo recto + verso**
-  (appareil photo direct, ou coller depuis le presse-papier ; recadrage +
-  redressement intégrés). Depuis la fiche : **Modifier** ou **Supprimer** la carte.
+  réglable), lieu d'achat (liste réutilisable), notes, **photo recto + verso**.
+  Prise de vue avec **cadre-guide** et **détection automatique de la carte**
+  (les 4 coins sont pré-placés, redressement en vraie perspective au format
+  carte ; correction manuelle toujours possible). Aussi : coller depuis le
+  presse-papier, ou choisir un fichier. Depuis la fiche : **Modifier** ou
+  **Supprimer** la carte.
 - **Manquantes** : la liste de courses, groupée par partie, triée par priorité.
   Bouton **Partager** (ou copie) pour la montrer au vendeur.
 - **Doublons** : ce que tu as en trop.
@@ -103,6 +106,7 @@ Ouvre l'URL GitHub Pages dans Chrome → menu → **Ajouter à l'écran d'accuei
 | `manifest.webmanifest` | métadonnées PWA |
 | `data/cards.json` | **modèle Super Battle** (à compléter) |
 | `assets/` | icônes |
+| `assets/opencv/opencv.js` | OpenCV.js 4.9.0 (détection + redressement des cartes) ; ~10 Mo, téléchargé à la 1ʳᵉ photo puis gardé hors-ligne dans un cache dédié |
 
 ### Format synchronisé (`collection.json`)
 
