@@ -1,6 +1,7 @@
-/* Binder v2 — suivi de collection de cartes, hors-ligne, synchro GitHub.
-   Local d'abord (IndexedDB). Synchro : collection.json dans un depot GitHub
-   prive via l'API Contents + un jeton personnel. */
+/* Binder v3 — suivi de collections de cartes, hors-ligne, synchro GitHub auto.
+   Plusieurs collections, chacune avec ses parties, ses raretes, ses cartes
+   (editables) et l'etat de possession. Local d'abord (IndexedDB) ; le fichier
+   collection.json est pousse dans un depot GitHub prive a chaque changement. */
 'use strict';
 
 // ---------------------------------------------------------------- helpers
@@ -8,7 +9,9 @@ const $  = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const CONDS = ['', 'parfait', 'bon', 'mauvais'];
 const WISH  = ['—', 'basse', 'moyenne', 'haute'];
+const SCALES = [[0.9, 'Petit'], [1, 'Normal'], [1.12, 'Grand'], [1.28, 'Très grand'], [1.45, 'Maxi']];
 const MAXPX = 1100;
+let SEED = null;
 
 function el(tag, props = {}, ...kids) {
   const n = document.createElement(tag);
@@ -25,16 +28,17 @@ function el(tag, props = {}, ...kids) {
 const natkey = s => String(s ?? '').split(/(\d+)/).map(t => (/^\d+$/.test(t) ? +t : t));
 function cmp(a, b){ for (let i = 0; i < Math.max(a.length, b.length); i++){ if (a[i] === b[i]) continue; if (a[i] === undefined) return -1; if (b[i] === undefined) return 1; return a[i] < b[i] ? -1 : 1; } return 0; }
 const nf = n => (Math.round(+n || 0)).toLocaleString('fr-FR');
-function fmtYen(n){ return '¥ ' + nf(n); }
-function fmtEur(n){ return '€ ' + nf((+n || 0) * state.coll.rateJpyEur); }
-function money(n){ return n ? `${fmtYen(n)} <span class="eur">${fmtEur(n)}</span>` : ''; }
+const fmtYen = n => '¥ ' + nf(n);
+const fmtEur = n => '€ ' + nf((+n || 0) * (D().rateJpyEur || 0.0061));
+const money = n => (n ? `${fmtYen(n)} <span class="eur">${fmtEur(n)}</span>` : '');
 let toastT;
-function toast(msg){ const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 2600); }
+function toast(m){ const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 2600); }
 const b64enc = s => btoa(unescape(encodeURIComponent(s)));
 const b64dec = s => decodeURIComponent(escape(atob(s)));
 const canvas = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
 const dist = (p, q) => Math.hypot(p.x - q.x, p.y - q.y);
-function loadImg(src){ return new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; }); }
+const rid = p => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+const loadImg = src => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
 
 // ---------------------------------------------------------------- IndexedDB
 const DB = {
@@ -44,8 +48,7 @@ const DB = {
     r.onupgradeneeded = () => { const db = r.result;
       if (!db.objectStoreNames.contains('kv')) db.createObjectStore('kv');
       if (!db.objectStoreNames.contains('images')) db.createObjectStore('images'); };
-    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
-  })); },
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); })); },
   get(store, key){ return this.open().then(db => new Promise((res, rej) => {
     const r = db.transaction(store).objectStore(store).get(key);
     r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); })); },
@@ -57,20 +60,26 @@ const DB = {
     t.oncomplete = () => res(); })); },
 };
 
-// ---------------------------------------------------------------- state
-const state = {
-  view: 'coll',
-  checklist: { cards: [], rarities: [], set: '', setJp: '' },
-  coll: { version: 2, updatedAt: 0, rateJpyEur: 0.0061, places: [], items: {} },
-  settings: { owner: '', repo: '', path: 'collection.json', token: '' },
-  sha: null, dirty: false, imgURL: {},
-};
-function item(id){ return state.coll.items[id] || {}; }
-function persistColl(){ return DB.set('kv', 'collection', state.coll); }
+// ---------------------------------------------------------------- state / modele
+const state = { view: 'coll', data: null, settings: { owner: '', repo: '', path: 'collection.json', token: '' }, sha: null, dirty: false, imgURL: {} };
+const D  = () => state.data;
+const CC = () => D().collections[D().activeCollection] || { name: '?', parts: [], rarities: [], cards: [], items: {} };
+const cards = () => CC().cards;
+const item = id => CC().items[id] || {};
+
+function blankData(){ return { version: 3, updatedAt: 0, rateJpyEur: 0.0061, uiScale: 1, places: [], activeCollection: '', collections: {} }; }
+function newCollection(name){ return { name: name || 'Sans nom', parts: [], rarities: ['Standard'], cards: [], items: {} }; }
+function seedCollection(){
+  const s = SEED || { set: 'Collection', rarities: ['Standard'], cards: [] };
+  return { name: s.set || 'Collection', rarities: s.rarities || [...new Set(s.cards.map(c => c.rarity))],
+           parts: s.parts || [...new Set(s.cards.map(c => c.part))],
+           cards: s.cards.map(c => ({ ...c })), items: {} };
+}
+
 let saveT;
 function touch(){
-  state.coll.updatedAt = Date.now(); state.dirty = true;
-  clearTimeout(saveT); saveT = setTimeout(() => { persistColl(); scheduleSync(); }, 400);
+  D().updatedAt = Date.now(); state.dirty = true;
+  clearTimeout(saveT); saveT = setTimeout(() => { DB.set('kv', 'collection', D()); scheduleSync(); }, 400);
   paintSync();
 }
 function setItem(id, patch){
@@ -79,25 +88,64 @@ function setItem(id, patch){
   if (next.owned && next.qty < 1) next.qty = 1;
   if (!next.owned) next.qty = 0;
   const empty = !next.owned && !next.qty && !next.cond && !next.wish && !next.paid && !next.notes && !next.where;
-  if (empty) delete state.coll.items[id]; else state.coll.items[id] = next;
+  if (empty) delete CC().items[id]; else CC().items[id] = next;
   touch();
 }
 
-// -------- lieux --------
-function placeName(id){ const p = (state.coll.places || []).find(x => x.id === id); return p ? p.name : ''; }
-function addPlace(name){
-  name = (name || '').trim(); if (!name) return '';
-  state.coll.places = state.coll.places || [];
-  let p = state.coll.places.find(x => x.name.toLowerCase() === name.toLowerCase());
-  if (!p){ p = { id: 'l' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), name }; state.coll.places.push(p); touch(); }
-  return p.id;
-}
-function renamePlace(id, name){ const p = state.coll.places.find(x => x.id === id); if (p && name.trim()){ p.name = name.trim(); touch(); } }
-function delPlace(id){
-  state.coll.places = state.coll.places.filter(x => x.id !== id);
-  for (const it of Object.values(state.coll.items)) if (it.where === id) it.where = '';
+// -------- collections --------
+function addCollection(name){ const id = rid('c'); D().collections[id] = newCollection(name); D().activeCollection = id; touch(); return id; }
+function delCollection(id){
+  const ids = Object.keys(D().collections);
+  if (ids.length <= 1){ toast('Il faut au moins une collection'); return; }
+  delete D().collections[id];
+  if (D().activeCollection === id) D().activeCollection = Object.keys(D().collections)[0];
   touch();
 }
+function importSuperBattle(){
+  let id = Object.entries(D().collections).find(([, c]) => /super\s*battle/i.test(c.name))?.[0];
+  const fresh = seedCollection();
+  if (id){ const keep = D().collections[id].items; D().collections[id] = { ...fresh, items: keep }; }
+  else { id = rid('c'); D().collections[id] = fresh; }
+  D().activeCollection = id; touch();
+  toast('Modèle Super Battle importé');
+}
+
+// -------- parties / raretes --------
+function addPart(name){ name = (name || '').trim(); if (name && !CC().parts.includes(name)){ CC().parts.push(name); touch(); } }
+function renamePart(oldN, newN){ newN = (newN || '').trim(); if (!newN) return;
+  CC().parts = CC().parts.map(p => p === oldN ? newN : p);
+  CC().cards.forEach(c => { if (c.part === oldN) c.part = newN; }); touch(); }
+function delPart(name){ CC().parts = CC().parts.filter(p => p !== name);
+  CC().cards.forEach(c => { if (c.part === name) c.part = ''; }); touch(); }
+function addRarity(name){ name = (name || '').trim(); if (name && !CC().rarities.includes(name)){ CC().rarities.push(name); touch(); } }
+function renameRarity(o, n){ n = (n || '').trim(); if (!n) return;
+  CC().rarities = CC().rarities.map(r => r === o ? n : r);
+  CC().cards.forEach(c => { if (c.rarity === o) c.rarity = n; }); touch(); }
+function delRarity(name){ CC().rarities = CC().rarities.filter(r => r !== name);
+  CC().cards.forEach(c => { if (c.rarity === name) c.rarity = ''; }); touch(); }
+const isRare = r => r && !/^(regular|standard|normal|reg|base)$/i.test(r);
+
+// -------- cartes --------
+function addCard(o){ const c = { id: rid('k'), part: o.part || '', no: o.no || '', name: o.name || 'Sans nom', nameJp: o.nameJp || '', rarity: o.rarity || (CC().rarities[0] || '') }; CC().cards.push(c); touch(); return c.id; }
+function editCard(id, patch){ const c = CC().cards.find(x => x.id === id); if (c){ Object.assign(c, patch); touch(); } }
+async function delCard(id){
+  CC().cards = CC().cards.filter(c => c.id !== id);
+  delete CC().items[id];
+  await delImage(id, 'front'); await delImage(id, 'back');
+  touch();
+}
+
+// -------- lieux (globaux) --------
+function placeName(id){ const p = (D().places || []).find(x => x.id === id); return p ? p.name : ''; }
+function addPlace(name){ name = (name || '').trim(); if (!name) return '';
+  D().places = D().places || [];
+  let p = D().places.find(x => x.name.toLowerCase() === name.toLowerCase());
+  if (!p){ p = { id: rid('l'), name }; D().places.push(p); touch(); }
+  return p.id; }
+function renamePlace(id, name){ const p = D().places.find(x => x.id === id); if (p && name.trim()){ p.name = name.trim(); touch(); } }
+function delPlace(id){ D().places = D().places.filter(x => x.id !== id);
+  for (const c of Object.values(D().collections)) for (const it of Object.values(c.items)) if (it.where === id) it.where = '';
+  touch(); }
 
 // ---------------------------------------------------------------- images
 async function imgURL(id, side){
@@ -110,8 +158,6 @@ async function imgURL(id, side){
 function forgetURL(k){ if (state.imgURL[k]) URL.revokeObjectURL(state.imgURL[k]); delete state.imgURL[k]; }
 async function storeImage(id, side, blob){ await DB.set('images', id + ':' + side, blob); forgetURL(id + ':' + side); }
 async function delImage(id, side){ await DB.del('images', id + ':' + side); forgetURL(id + ':' + side); }
-
-// export d'un canvas -> blob jpeg borne
 function exportCanvas(cv){
   const s = Math.min(1, MAXPX / Math.max(cv.width, cv.height));
   let out = cv;
@@ -119,33 +165,29 @@ function exportCanvas(cv){
   return new Promise(res => out.toBlob(b => res(b), 'image/jpeg', 0.85));
 }
 
-// ---- ecran d'ajustement : recadrage 4 coins + redressement ----
+// ---- ecran d'ajustement ----
 let adjSrc = null, adjPts = [], adjResolve = null;
 function openAdjust(blob){
-  return new Promise(async (resolve) => {
+  return new Promise(resolve => {
     adjResolve = resolve;
-    const img = await loadImg(URL.createObjectURL(blob));
-    adjSrc = canvas(img.naturalWidth, img.naturalHeight);
-    adjSrc.getContext('2d').drawImage(img, 0, 0);
-    $('#adjust').classList.add('open');
-    layoutAdjust(true);
+    loadImg(URL.createObjectURL(blob)).then(img => {
+      adjSrc = canvas(img.naturalWidth, img.naturalHeight);
+      adjSrc.getContext('2d').drawImage(img, 0, 0);
+      $('#adjust').classList.add('open');
+      layoutAdjust(true);
+    }).catch(() => { toast('Image illisible'); resolve(null); });
   });
 }
-function layoutAdjust(resetPts){
+function layoutAdjust(reset){
   const stage = $('#adj-stage'), im = $('#adj-img');
   const sw = stage.clientWidth, sh = stage.clientHeight;
   const s = Math.min(sw / adjSrc.width, sh / adjSrc.height);
-  const dw = adjSrc.width * s, dh = adjSrc.height * s;
-  const ox = (sw - dw) / 2, oy = (sh - dh) / 2;
+  const dw = adjSrc.width * s, dh = adjSrc.height * s, ox = (sw - dw) / 2, oy = (sh - dh) / 2;
   im.src = adjSrc.toDataURL('image/jpeg', 0.9);
-  im.style.left = ox + 'px'; im.style.top = oy + 'px';
-  im.style.width = dw + 'px'; im.style.height = dh + 'px';
-  adjSrc._disp = { s, ox, oy, dw, dh };
-  if (resetPts){
-    const mx = dw * 0.10, my = dh * 0.08;
-    adjPts = [ { x: ox + mx, y: oy + my }, { x: ox + dw - mx, y: oy + my },
-               { x: ox + dw - mx, y: oy + dh - my }, { x: ox + mx, y: oy + dh - my } ];
-  }
+  Object.assign(im.style, { left: ox + 'px', top: oy + 'px', width: dw + 'px', height: dh + 'px' });
+  adjSrc._disp = { s, ox, oy };
+  if (reset){ const mx = dw * 0.10, my = dh * 0.08;
+    adjPts = [{ x: ox + mx, y: oy + my }, { x: ox + dw - mx, y: oy + my }, { x: ox + dw - mx, y: oy + dh - my }, { x: ox + mx, y: oy + dh - my }]; }
   $('#adj-svg').setAttribute('viewBox', `0 0 ${sw} ${sh}`);
   drawHandles();
 }
@@ -153,14 +195,13 @@ function drawHandles(){
   const stage = $('#adj-stage');
   $$('.h', stage).forEach(h => h.remove());
   adjPts.forEach((p, i) => {
-    const h = el('div', { class: 'h', 'data-i': i });
+    const h = el('div', { class: 'h' });
     h.style.left = p.x + 'px'; h.style.top = p.y + 'px';
     h.addEventListener('pointerdown', e => {
       e.preventDefault(); h.setPointerCapture(e.pointerId);
       const move = ev => {
         const r = stage.getBoundingClientRect();
-        adjPts[i] = { x: Math.max(0, Math.min(stage.clientWidth, ev.clientX - r.left)),
-                      y: Math.max(0, Math.min(stage.clientHeight, ev.clientY - r.top)) };
+        adjPts[i] = { x: Math.max(0, Math.min(stage.clientWidth, ev.clientX - r.left)), y: Math.max(0, Math.min(stage.clientHeight, ev.clientY - r.top)) };
         h.style.left = adjPts[i].x + 'px'; h.style.top = adjPts[i].y + 'px';
         $('#adj-poly').setAttribute('points', adjPts.map(q => q.x + ',' + q.y).join(' '));
       };
@@ -180,60 +221,42 @@ function drawTri(ctx, src, sp, dp){
   const a = (dx1 * sy2 - dx2 * sy1) / det, b = (dy1 * sy2 - dy2 * sy1) / det;
   const c = (dx2 * sx1 - dx1 * sx2) / det, d = (dy2 * sx1 - dy1 * sx2) / det;
   const e = dp[0].x - a * sp[0].x - c * sp[0].y, f = dp[0].y - b * sp[0].x - d * sp[0].y;
-  ctx.setTransform(a, b, c, d, e, f);
-  ctx.drawImage(src, 0, 0);
-  ctx.restore();
+  ctx.setTransform(a, b, c, d, e, f); ctx.drawImage(src, 0, 0); ctx.restore();
 }
 function adjustWarp(){
   const { s, ox, oy } = adjSrc._disp;
-  const q = adjPts.map(p => ({ x: (p.x - ox) / s, y: (p.y - oy) / s })); // -> px source
-  let w = (dist(q[0], q[1]) + dist(q[3], q[2])) / 2;
-  let h = (dist(q[0], q[3]) + dist(q[1], q[2])) / 2;
-  w = Math.max(60, Math.round(w)); h = Math.max(60, Math.round(h));
-  const cv = canvas(w, h), ctx = cv.getContext('2d');
-  ctx.imageSmoothingQuality = 'high';
-  const D = [{ x: 0, y: 0 }, { x: w, y: 0 }, { x: w, y: h }, { x: 0, y: h }];
-  drawTri(ctx, adjSrc, [q[0], q[1], q[2]], [D[0], D[1], D[2]]);
-  drawTri(ctx, adjSrc, [q[0], q[2], q[3]], [D[0], D[2], D[3]]);
+  const q = adjPts.map(p => ({ x: (p.x - ox) / s, y: (p.y - oy) / s }));
+  const w = Math.max(60, Math.round((dist(q[0], q[1]) + dist(q[3], q[2])) / 2));
+  const h = Math.max(60, Math.round((dist(q[0], q[3]) + dist(q[1], q[2])) / 2));
+  const cv = canvas(w, h), ctx = cv.getContext('2d'); ctx.imageSmoothingQuality = 'high';
+  const P = [{ x: 0, y: 0 }, { x: w, y: 0 }, { x: w, y: h }, { x: 0, y: h }];
+  drawTri(ctx, adjSrc, [q[0], q[1], q[2]], [P[0], P[1], P[2]]);
+  drawTri(ctx, adjSrc, [q[0], q[2], q[3]], [P[0], P[2], P[3]]);
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   return cv;
 }
 function adjustRotate(){
-  const r = canvas(adjSrc.height, adjSrc.width);
-  const c = r.getContext('2d');
-  c.translate(r.width, 0); c.rotate(Math.PI / 2);
-  c.drawImage(adjSrc, 0, 0);
+  const r = canvas(adjSrc.height, adjSrc.width), c = r.getContext('2d');
+  c.translate(r.width, 0); c.rotate(Math.PI / 2); c.drawImage(adjSrc, 0, 0);
   adjSrc = r; layoutAdjust(true);
 }
-function closeAdjust(result){
-  $('#adjust').classList.remove('open');
-  const r = adjResolve; adjResolve = null; adjSrc = null;
-  r && r(result || null);
-}
-
-// pipeline : image entrante -> ajustement -> stockage
+function closeAdjust(result){ $('#adjust').classList.remove('open'); const r = adjResolve; adjResolve = null; adjSrc = null; r && r(result || null); }
 async function ingestImage(id, side, blob){
-  const adjusted = await openAdjust(blob);
-  if (!adjusted) return;
-  await storeImage(id, side, adjusted);
-  toast('Image enregistrée');
-  openSheet(id); render();
+  const out = await openAdjust(blob); if (!out) return;
+  await storeImage(id, side, out); toast('Image enregistrée'); openSheet(id); render();
 }
 async function pasteImageTo(id, side){
   try {
     const items = await navigator.clipboard.read();
-    for (const it of items){
-      const t = it.types.find(x => x.startsWith('image/'));
-      if (t){ const b = await it.getType(t); return ingestImage(id, side, b); }
-    }
+    for (const it of items){ const t = it.types.find(x => x.startsWith('image/')); if (t) return ingestImage(id, side, await it.getType(t)); }
     toast('Aucune image dans le presse-papier');
-  } catch (e){ toast('Collage refusé — utilise l\'appareil photo'); }
+  } catch { toast('Collage refusé — utilise l\'appareil photo'); }
 }
 
 // ---------------------------------------------------------------- sync GitHub
-function ghURL(){ const s = state.settings; return `https://api.github.com/repos/${s.owner}/${s.repo}/contents/${s.path}`; }
-function ghHeaders(){ return { 'Authorization': 'Bearer ' + state.settings.token, 'Accept': 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' }; }
-function syncReady(){ const s = state.settings; return s.owner && s.repo && s.path && s.token; }
+const ghURL = () => { const s = state.settings; return `https://api.github.com/repos/${s.owner}/${s.repo}/contents/${s.path}`; };
+const ghHeaders = () => ({ 'Authorization': 'Bearer ' + state.settings.token, 'Accept': 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' });
+const syncReady = () => { const s = state.settings; return s.owner && s.repo && s.path && s.token; };
 async function ghGet(){
   const r = await fetch(ghURL(), { headers: ghHeaders(), cache: 'no-store' });
   if (r.status === 404) return { data: null, sha: null };
@@ -250,12 +273,21 @@ async function ghPut(obj, sha){
   return { sha: (await r.json()).content.sha };
 }
 function mergeInto(remote){
-  const merged = { ...(remote.items || {}) };
-  for (const [k, v] of Object.entries(state.coll.items)) merged[k] = v;
-  state.coll.items = merged;
-  const byId = new Map((state.coll.places || []).map(p => [p.id, p]));
-  for (const p of (remote.places || [])) if (!byId.has(p.id)) (state.coll.places ||= []).push(p);
-  state.coll.rateJpyEur = state.coll.rateJpyEur || remote.rateJpyEur || 0.0061;
+  remote = migrate(remote);
+  for (const [cid, rc] of Object.entries(remote.collections || {})){
+    const lc = D().collections[cid];
+    if (!lc){ D().collections[cid] = rc; continue; }
+    const items = { ...(rc.items || {}) };
+    for (const [k, v] of Object.entries(lc.items || {})) items[k] = v;   // local gagne
+    lc.items = items;
+    const known = new Set(lc.cards.map(c => c.id));
+    (rc.cards || []).forEach(c => { if (!known.has(c.id)) lc.cards.push(c); });
+    lc.parts = [...new Set([...(lc.parts || []), ...(rc.parts || [])])];
+    lc.rarities = [...new Set([...(lc.rarities || []), ...(rc.rarities || [])])];
+  }
+  const pid = new Set((D().places || []).map(p => p.id));
+  (remote.places || []).forEach(p => { if (!pid.has(p.id)) D().places.push(p); });
+  D().rateJpyEur = D().rateJpyEur || remote.rateJpyEur || 0.0061;
 }
 let syncing = false, syncT;
 function scheduleSync(){ clearTimeout(syncT); syncT = setTimeout(sync, 8000); }
@@ -266,19 +298,19 @@ async function sync(manual){
   try {
     const { data, sha } = await ghGet();
     if (data){
-      if (!state.dirty && (data.updatedAt || 0) >= (state.coll.updatedAt || 0)){ state.coll = migrate(data); state.sha = sha; }
-      else if ((data.updatedAt || 0) > (state.coll.updatedAt || 0)){ mergeInto(migrate(data)); state.coll.updatedAt = Date.now(); state.dirty = true; state.sha = sha; toast('Fusion : le distant avait changé'); }
+      if (!state.dirty && (data.updatedAt || 0) >= (D().updatedAt || 0)){ state.data = migrate(data); state.sha = sha; }
+      else if ((data.updatedAt || 0) > (D().updatedAt || 0)){ mergeInto(data); D().updatedAt = Date.now(); state.dirty = true; state.sha = sha; toast('Fusion : le distant avait changé'); }
       else state.sha = sha;
     }
-    await persistColl();
+    await DB.set('kv', 'collection', D());
     if (state.dirty || !data){
-      let r = await ghPut(state.coll, state.sha);
-      if (r.conflict){ const g = await ghGet(); mergeInto(migrate(g.data || { items: {} })); r = await ghPut(state.coll, g.sha); }
+      let r = await ghPut(D(), state.sha);
+      if (r.conflict){ const g = await ghGet(); mergeInto(g.data || {}); r = await ghPut(D(), g.sha); }
       if (r.sha){ state.sha = r.sha; state.dirty = false; }
     }
     await DB.set('kv', 'sha', state.sha);
-    paintSync(); render();
-  } catch (e){ console.warn(e); paintSync('err'); if (manual) toast('Erreur synchro : ' + e.message); }
+    applyScale(); paintSync(); render();
+  } catch (e){ console.warn(e); paintSync('err'); if (manual) toast('Erreur : ' + e.message); }
   finally { syncing = false; }
 }
 function paintSync(force){
@@ -291,11 +323,12 @@ function paintSync(force){
   s.innerHTML = state.dirty ? '<b>↑ à pousser</b>' : 'synchronisé';
 }
 
-// ---------------------------------------------------------------- rendu
-const nav = { coll: 'v-coll', want: 'v-want', dup: 'v-dup', sum: 'v-sum', set: 'v-set' };
+// ---------------------------------------------------------------- affichage
+function applyScale(){ document.documentElement.style.setProperty('--ui', D().uiScale || 1); }
+const NAV = { coll: 'v-coll', want: 'v-want', dup: 'v-dup', sum: 'v-sum', set: 'v-set' };
 function show(v){
   state.view = v;
-  for (const [k, id] of Object.entries(nav)) $('#' + id).hidden = k !== v;
+  for (const [k, id] of Object.entries(NAV)) $('#' + id).hidden = k !== v;
   $$('#nav button').forEach(b => b.setAttribute('aria-selected', b.dataset.v === v));
   window.scrollTo(0, 0); render();
 }
@@ -303,7 +336,8 @@ function render(){
   ({ coll: renderColl, want: renderWant, dup: renderDup, sum: renderSum, set: renderSet }[state.view] || (() => {}))();
   paintSync();
 }
-function ownedCount(cards){ return cards.filter(c => item(c.id).owned).length; }
+const ownedCount = arr => arr.filter(c => item(c.id).owned).length;
+const sortCards = (a, b) => cmp(natkey(a.part), natkey(b.part)) || cmp(natkey(a.no), natkey(b.no)) || String(a.rarity).localeCompare(b.rarity);
 
 function cardRow(c, opts = {}){
   const it = item(c.id);
@@ -312,30 +346,33 @@ function cardRow(c, opts = {}){
   imgURL(c.id, 'front').then(u => { if (u){ th.textContent = ''; th.style.backgroundImage = `url(${u})`; } });
   const mid = el('div', { class: 'mid' },
     el('div', { class: 'nm' }, c.name,
-      el('span', { class: 'tag ' + c.rarity, text: c.rarity === 'Regular' ? 'REG' : c.rarity === 'Prism' ? 'PRISM' : 'SP' }),
+      c.rarity ? el('span', { class: 'tag ' + (isRare(c.rarity) ? 'rare' : 'norm'), text: c.rarity }) : null,
       it.wish ? el('span', { class: 'tag wish', text: 'WISH ' + it.wish }) : null),
-    el('div', { class: 'sub' }, `${c.part} · n°${c.no}${c.nameJp ? ' · ' + c.nameJp : ''}${it.cond ? ' · ' + it.cond : ''}`,
+    el('div', { class: 'sub' }, `${c.part || '—'} · n°${c.no}${c.nameJp ? ' · ' + c.nameJp : ''}${it.cond ? ' · ' + it.cond : ''}`,
       it.paid ? el('span', { class: 'price', html: '  ' + money(it.paid) }) : null));
   const right = el('div', { class: 'right' });
   if (opts.qty !== false){
-    const q = el('div', { class: 'qty' });
-    q.append(
+    right.append(el('div', { class: 'qty' },
       el('button', { text: '−', onclick: () => { const n = Math.max(0, (item(c.id).qty || 0) - 1); setItem(c.id, { qty: n, owned: n > 0 }); renderColl(); } }),
       el('span', { text: it.qty || 0 }),
-      el('button', { text: '+', onclick: () => { setItem(c.id, { owned: true, qty: (item(c.id).qty || 0) + 1 }); renderColl(); } }));
-    right.append(q);
+      el('button', { text: '+', onclick: () => { setItem(c.id, { owned: true, qty: (item(c.id).qty || 0) + 1 }); renderColl(); } })));
   }
   right.append(el('button', { class: 'have' + (it.owned ? ' on' : ''), text: it.owned ? '✓' : '', title: 'J\'ai',
     onclick: () => { const o = !item(c.id).owned; setItem(c.id, { owned: o, qty: o ? Math.max(1, item(c.id).qty || 0) : 0 }); renderColl(); } }));
   row.append(th, mid, right);
   return row;
 }
-function sortCards(a, b){ return cmp(natkey(a.part), natkey(b.part)) || cmp(natkey(a.no), natkey(b.no)) || a.rarity.localeCompare(b.rarity); }
+function fillCollPick(){
+  const sel = $('#coll-pick'); sel.innerHTML = '';
+  for (const [id, c] of Object.entries(D().collections)) sel.append(el('option', { value: id, text: `${c.name} (${ownedIn(c)}/${c.cards.length})` }));
+  sel.value = D().activeCollection;
+}
+const ownedIn = c => Object.values(c.items || {}).filter(x => x.owned).length;
 
 function filtered(){
   const q = $('#q').value.trim().toLowerCase();
   const fp = $('#f-part').value, fr = $('#f-rar').value, fs = $('#f-stat').value;
-  return state.checklist.cards.filter(c => {
+  return cards().filter(c => {
     if (fp && c.part !== fp) return false;
     if (fr && c.rarity !== fr) return false;
     const it = item(c.id);
@@ -348,82 +385,125 @@ function filtered(){
   }).sort(sortCards);
 }
 function renderColl(){
-  const all = state.checklist.cards, own = ownedCount(all), tot = all.length;
+  fillCollPick();
+  const fp = $('#f-part'), fr = $('#f-rar'), pv = fp.value, rv = fr.value;
+  fp.innerHTML = '<option value="">Toutes parties</option>';
+  CC().parts.forEach(p => fp.append(el('option', { value: p, text: p }))); fp.value = pv;
+  fr.innerHTML = '<option value="">Toutes raretés</option>';
+  CC().rarities.forEach(x => fr.append(el('option', { value: x, text: x }))); fr.value = rv;
+
+  const all = cards(), own = ownedCount(all), tot = all.length;
   $('#prog').innerHTML =
-    `<div class="lbl"><span>${state.checklist.set || 'Collection'}</span><span>${own} / ${tot}</span></div>
+    `<div class="lbl"><span>${CC().name}</span><span>${own} / ${tot}</span></div>
      <div class="track"><div class="fill" style="width:${tot ? own / tot * 100 : 0}%"></div></div>`;
   const list = $('#list'); list.innerHTML = '';
   const rows = filtered();
-  if (!rows.length){ list.append(el('div', { class: 'vide', text: 'Aucune carte.' })); return; }
+  if (!rows.length){ list.append(el('div', { class: 'vide', text: tot ? 'Aucune carte pour ce filtre.' : 'Collection vide — « Ajouter une carte » ou importe un modèle.' })); return; }
   let part = null;
   for (const c of rows){
     if (c.part !== part){
       part = c.part;
       const inPart = all.filter(x => x.part === part);
-      list.append(el('div', { class: 'grp' }, part, el('span', {}, el('span', { class: 'n', text: ownedCount(inPart) }), ' / ' + inPart.length)));
+      list.append(el('div', { class: 'grp' }, part || 'Sans partie', el('span', {}, el('span', { class: 'n', text: ownedCount(inPart) }), ' / ' + inPart.length)));
     }
     list.append(cardRow(c));
   }
 }
 function renderWant(){
   const box = $('#wantlist'); box.innerHTML = '';
-  const miss = state.checklist.cards.filter(c => !item(c.id).owned)
-    .sort((a, b) => (item(b.id).wish || 0) - (item(a.id).wish || 0) || sortCards(a, b));
-  if (!miss.length){ box.append(el('div', { class: 'vide', text: 'Collection complète.' })); return; }
+  const miss = cards().filter(c => !item(c.id).owned).sort((a, b) => (item(b.id).wish || 0) - (item(a.id).wish || 0) || sortCards(a, b));
+  if (!miss.length){ box.append(el('div', { class: 'vide', text: 'Rien à chercher.' })); return; }
   let part = null;
-  for (const c of miss){ if (c.part !== part){ part = c.part; box.append(el('div', { class: 'grp', text: part })); } box.append(cardRow(c, { qty: false })); }
+  for (const c of miss){ if (c.part !== part){ part = c.part; box.append(el('div', { class: 'grp', text: part || 'Sans partie' })); } box.append(cardRow(c, { qty: false })); }
 }
 function renderDup(){
   const box = $('#duplist'); box.innerHTML = '';
-  const dup = state.checklist.cards.filter(c => (item(c.id).qty || 0) >= 2).sort(sortCards);
+  const dup = cards().filter(c => (item(c.id).qty || 0) >= 2).sort(sortCards);
   if (!dup.length){ box.append(el('div', { class: 'vide', text: 'Aucun doublon.' })); return; }
   for (const c of dup){ const r = cardRow(c, { qty: false }); r.querySelector('.right').prepend(el('span', { class: 'price', text: '×' + (item(c.id).qty - 1) + ' en trop' })); box.append(r); }
 }
 function renderSum(){
-  const cs = state.checklist.cards, own = cs.filter(c => item(c.id).owned);
+  const cs = cards(), own = cs.filter(c => item(c.id).owned);
   const paid = own.reduce((s, c) => s + (+item(c.id).paid || 0), 0);
   const dupes = cs.reduce((s, c) => s + Math.max(0, (item(c.id).qty || 0) - 1), 0);
-  const byPart = [...new Set(cs.map(c => c.part))].map(p => { const a = cs.filter(c => c.part === p); return `<tr><td>${p}</td><td>${ownedCount(a)} / ${a.length}</td></tr>`; }).join('');
-  const byRar = (state.checklist.rarities || []).map(r => { const a = cs.filter(c => c.rarity === r); return a.length ? `<tr><td>${r}</td><td>${ownedCount(a)} / ${a.length}</td></tr>` : ''; }).join('');
+  const byPart = CC().parts.map(p => { const a = cs.filter(c => c.part === p); return `<tr><td>${p}</td><td>${ownedCount(a)} / ${a.length}</td></tr>`; }).join('');
+  const byRar = CC().rarities.map(r => { const a = cs.filter(c => c.rarity === r); return a.length ? `<tr><td>${r}</td><td>${ownedCount(a)} / ${a.length}</td></tr>` : ''; }).join('');
   const spend = {};
   own.forEach(c => { const w = item(c.id).where; if (w) spend[w] = (spend[w] || 0) + (+item(c.id).paid || 0); });
-  const byLieu = Object.entries(spend).sort((a, b) => b[1] - a[1])
-    .map(([id, v]) => `<tr><td>${placeName(id) || '?'}</td><td>${money(v)}</td></tr>`).join('')
+  const byLieu = Object.entries(spend).sort((a, b) => b[1] - a[1]).map(([id, v]) => `<tr><td>${placeName(id) || '?'}</td><td>${money(v)}</td></tr>`).join('')
     || '<tr><td colspan="2" style="color:var(--texte2)">rien pour l\'instant</td></tr>';
   $('#summary').innerHTML = `
-    <div class="set"><h3>Avancement</h3><table>
+    <div class="set"><h3>${CC().name} — avancement</h3><table>
       <tr><td><b>Total</b></td><td><b>${own.length} / ${cs.length}</b></td></tr>${byPart}${byRar}</table></div>
     <div class="set"><h3>Argent</h3><table>
       <tr><td>Investi (prix payés)</td><td>${money(paid) || '—'}</td></tr>
       <tr><td>Doublons</td><td>${dupes}</td></tr></table></div>
     <div class="set"><h3>Dépenses par lieu</h3><table>${byLieu}</table></div>`;
 }
-function renderSet(){
-  const s = state.settings, c = state.coll;
-  $('#s-owner').value = s.owner; $('#s-repo').value = s.repo; $('#s-path').value = s.path || 'collection.json';
-  $('#s-token').value = s.token; $('#s-rate').value = c.rateJpyEur;
-  $('#stat-local').textContent = `${Object.keys(c.items).length} carte(s) renseignée(s) · maj ${c.updatedAt ? new Date(c.updatedAt).toLocaleString('fr-FR') : '—'}`;
-  $('#stat-check').textContent = `${state.checklist.cards.length} cartes dans la checklist (${state.checklist.set || '?'})`;
-  const box = $('#places'); box.innerHTML = '';
-  (c.places || []).forEach(p => {
+
+function editableList(arr, onRename, onDel, onAdd, ph){
+  const wrap = el('div');
+  arr.forEach(v => {
     const row = el('div', { class: 'lieu' });
-    const inp = el('input'); inp.value = p.name;
-    inp.onchange = () => renamePlace(p.id, inp.value);
-    row.append(inp, el('button', { text: '✕', onclick: () => { if (confirm('Supprimer « ' + p.name + ' » ?')){ delPlace(p.id); renderSet(); } } }));
-    box.append(row);
+    const inp = el('input'); inp.value = v; inp.onchange = () => onRename(v, inp.value);
+    row.append(inp, el('button', { text: '✕', onclick: () => { if (confirm('Supprimer « ' + v + ' » ?')){ onDel(v); render(); } } }));
+    wrap.append(row);
   });
-  if (!(c.places || []).length) box.append(el('div', { class: 'hint', text: 'Aucun lieu.' }));
+  const add = el('div', { class: 'lieu' });
+  const ai = el('input', { placeholder: ph });
+  add.append(ai, el('button', { text: 'Ajouter', onclick: () => { if (ai.value.trim()){ onAdd(ai.value); ai.value = ''; render(); } } }));
+  wrap.append(add);
+  return wrap;
+}
+function renderSet(){
+  const d = D(), s = state.settings;
+  // taille
+  const sc = $('#ui-scale'); sc.innerHTML = '';
+  SCALES.forEach(([v, lbl]) => sc.append(el('button', { class: (Math.abs((d.uiScale || 1) - v) < 0.001 ? 'sel' : ''), text: lbl,
+    onclick: () => { d.uiScale = v; applyScale(); touch(); renderSet(); } })));
+  // collections
+  const cbox = $('#collections'); cbox.innerHTML = '';
+  for (const [id, c] of Object.entries(d.collections)){
+    const row = el('div', { class: 'lieu' });
+    const inp = el('input'); inp.value = c.name; inp.onchange = () => { c.name = inp.value.trim() || c.name; touch(); };
+    row.append(
+      el('button', { class: id === d.activeCollection ? 'primary' : '', text: id === d.activeCollection ? '● active' : 'activer',
+        style: 'flex:none;width:auto;padding:9px 10px', onclick: () => { d.activeCollection = id; touch(); render(); } }),
+      inp,
+      el('button', { text: '✕', onclick: () => { if (confirm('Supprimer la collection « ' + c.name + ' » et toutes ses cartes ?')){ delCollection(id); render(); } } }));
+    cbox.append(row);
+  }
+  // detail collection active
+  const dt = $('#coll-detail'); dt.innerHTML = '';
+  dt.append(el('h3', { text: 'Collection active : ' + CC().name }));
+  dt.append(el('div', { class: 'hint', text: 'Parties' }),
+    editableList(CC().parts, renamePart, delPart, addPart, 'ex. Part 1'));
+  dt.append(el('div', { class: 'hint', text: 'Raretés' }),
+    editableList(CC().rarities, renameRarity, delRarity, addRarity, 'ex. Prism'));
+
+  // lieux
+  const pb = $('#places'); pb.innerHTML = '';
+  (d.places || []).forEach(p => {
+    const row = el('div', { class: 'lieu' });
+    const inp = el('input'); inp.value = p.name; inp.onchange = () => renamePlace(p.id, inp.value);
+    row.append(inp, el('button', { text: '✕', onclick: () => { if (confirm('Supprimer « ' + p.name + ' » ?')){ delPlace(p.id); renderSet(); } } }));
+    pb.append(row);
+  });
+  if (!(d.places || []).length) pb.append(el('div', { class: 'hint', text: 'Aucun lieu.' }));
+
+  $('#s-owner').value = s.owner; $('#s-repo').value = s.repo; $('#s-path').value = s.path || 'collection.json';
+  $('#s-token').value = s.token; $('#s-rate').value = d.rateJpyEur;
+  $('#stat-local').textContent = `${Object.keys(d.collections).length} collection(s) · maj ${d.updatedAt ? new Date(d.updatedAt).toLocaleString('fr-FR') : '—'}`;
 }
 
-// ---------------------------------------------------------------- feuille de detail
+// ---------------------------------------------------------------- feuilles
 function openSheet(id){
-  const c = state.checklist.cards.find(x => x.id === id); if (!c) return;
+  const c = cards().find(x => x.id === id); if (!c) return;
   const it = { owned: false, qty: 0, cond: '', wish: 0, paid: 0, where: '', notes: '', ...item(id) };
   const sh = $('#sheet'); sh.innerHTML = '';
-  sh.append(
-    el('button', { class: 'close', text: '×', onclick: closeSheet }),
+  sh.append(el('button', { class: 'close', text: '×', onclick: closeSheet }),
     el('h2', { text: c.name }),
-    el('div', { class: 'hint', text: `${c.part} · n°${c.no} · ${c.rarity}${c.nameJp ? ' · ' + c.nameJp : ''}` }));
+    el('div', { class: 'hint', text: `${c.part || '—'} · n°${c.no} · ${c.rarity || '—'}${c.nameJp ? ' · ' + c.nameJp : ''}` }));
 
   const line = el('div', { class: 'row' });
   line.append(el('button', { class: it.owned ? 'primary' : '', text: it.owned ? '✓ Je l\'ai' : 'Je ne l\'ai pas',
@@ -441,13 +521,10 @@ function openSheet(id){
   const wl = el('label', { text: 'Lieu d\'achat' });
   const ws = el('select');
   ws.append(el('option', { value: '', text: '—' }));
-  (state.coll.places || []).forEach(p => ws.append(el('option', { value: p.id, text: p.name })));
+  (D().places || []).forEach(p => ws.append(el('option', { value: p.id, text: p.name })));
   ws.append(el('option', { value: '__new', text: '＋ Nouveau lieu…' }));
   ws.value = it.where || '';
-  ws.onchange = () => {
-    if (ws.value === '__new'){ const n = prompt('Nom du lieu :'); const pid = n ? addPlace(n) : ''; setItem(id, { where: pid }); openSheet(id); render(); }
-    else { setItem(id, { where: ws.value }); render(); }
-  };
+  ws.onchange = () => { if (ws.value === '__new'){ const n = prompt('Nom du lieu :'); setItem(id, { where: n ? addPlace(n) : '' }); openSheet(id); render(); } else { setItem(id, { where: ws.value }); render(); } };
   wl.append(ws); row2.append(wl); sh.append(row2);
 
   const nl = el('label', { style: 'display:block;font-size:13.5px;color:var(--texte2);margin-top:13px', text: 'Notes' });
@@ -456,7 +533,46 @@ function openSheet(id){
   nl.append(nt); sh.append(nl);
 
   sh.append(el('div', { class: 'imgs' }, imgSlot(id, 'front', 'Recto'), imgSlot(id, 'back', 'Verso')));
+  sh.append(el('div', { class: 'edit-actions' },
+    el('button', { text: '✎ Modifier la fiche', onclick: () => openCardEdit(id) }),
+    el('button', { class: 'danger', text: '🗑 Supprimer la carte', onclick: async () => { if (confirm('Supprimer cette carte de la checklist ?')){ await delCard(id); closeSheet(); render(); } } })));
 
+  $('#sheet-bg').classList.add('open');
+  requestAnimationFrame(() => sh.classList.add('open'));
+}
+function openCardEdit(id){
+  const c = id ? cards().find(x => x.id === id) : { part: CC().parts[0] || '', no: '', name: '', nameJp: '', rarity: CC().rarities[0] || '' };
+  const sh = $('#sheet'); sh.innerHTML = '';
+  sh.append(el('button', { class: 'close', text: '×', onclick: () => (id ? openSheet(id) : closeSheet()) }),
+    el('h2', { text: id ? 'Modifier la carte' : 'Nouvelle carte' }));
+  const partSel = el('select'), rarSel = el('select');
+  const fillSel = (sel, opts, val, addLbl) => {
+    sel.innerHTML = '';
+    opts.forEach(o => sel.append(el('option', { value: o, text: o })));
+    sel.append(el('option', { value: '__new', text: addLbl }));
+    sel.value = opts.includes(val) ? val : (opts[0] || '');
+  };
+  fillSel(partSel, CC().parts, c.part, '＋ Nouvelle partie…');
+  fillSel(rarSel, CC().rarities, c.rarity, '＋ Nouvelle rareté…');
+  partSel.onchange = () => { if (partSel.value === '__new'){ const n = prompt('Nom de la partie :'); if (n) addPart(n); fillSel(partSel, CC().parts, n || c.part, '＋ Nouvelle partie…'); } };
+  rarSel.onchange = () => { if (rarSel.value === '__new'){ const n = prompt('Nom de la rareté :'); if (n) addRarity(n); fillSel(rarSel, CC().rarities, n || c.rarity, '＋ Nouvelle rareté…'); } };
+
+  const noI = el('input', { placeholder: 'n°', value: c.no });
+  const nameI = el('input', { placeholder: 'Nom', value: c.name });
+  const jpI = el('input', { placeholder: 'Nom japonais (option)', value: c.nameJp });
+  sh.append(
+    el('div', { class: 'row' }, el('label', { text: 'Partie' }, partSel), el('label', { text: 'N°' }, noI)),
+    el('div', { class: 'row' }, el('label', { text: 'Rareté' }, rarSel)),
+    el('label', { style: 'display:block;font-size:13.5px;color:var(--texte2);margin-top:13px', text: 'Nom' }, nameI),
+    el('label', { style: 'display:block;font-size:13.5px;color:var(--texte2);margin-top:10px', text: 'Nom japonais' }, jpI),
+    el('div', { class: 'edit-actions' },
+      el('button', { class: 'primary', text: 'Enregistrer', onclick: () => {
+        const o = { part: partSel.value === '__new' ? '' : partSel.value, no: noI.value.trim(),
+          name: nameI.value.trim() || 'Sans nom', nameJp: jpI.value.trim(), rarity: rarSel.value === '__new' ? '' : rarSel.value };
+        if (id){ editCard(id, o); openSheet(id); } else { const nid = addCard(o); openSheet(nid); }
+        render();
+      } }),
+      el('button', { text: 'Annuler', onclick: () => (id ? openSheet(id) : closeSheet()) })));
   $('#sheet-bg').classList.add('open');
   requestAnimationFrame(() => sh.classList.add('open'));
 }
@@ -469,8 +585,7 @@ function seg(label, opts, sel, cb){
 }
 function field(label, type, val, cb){
   const l = el('label', { text: label });
-  const i = el('input', { type }); i.value = val ?? '';
-  i.onchange = () => cb(i.value);
+  const i = el('input', { type }); i.value = val ?? ''; i.onchange = () => cb(i.value);
   l.append(i); return l;
 }
 function imgSlot(id, side, cap){
@@ -480,85 +595,92 @@ function imgSlot(id, side, cap){
   imgURL(id, side).then(u => { if (u){ box.textContent = ''; box.style.backgroundImage = `url(${u})`; } });
   box.onclick = () => inp.click();
   inp.onchange = () => inp.files[0] && ingestImage(id, side, inp.files[0]);
-  const acts = el('div', { class: 'acts' },
-    el('button', { text: 'Coller', onclick: () => pasteImageTo(id, side) }),
-    el('button', { text: 'retirer', onclick: async () => { await delImage(id, side); openSheet(id); render(); } }));
-  w.append(box, inp, el('div', { class: 'cap', text: cap }), acts);
+  w.append(box, inp, el('div', { class: 'cap', text: cap }),
+    el('div', { class: 'acts' },
+      el('button', { text: 'Coller', onclick: () => pasteImageTo(id, side) }),
+      el('button', { text: 'retirer', onclick: async () => { await delImage(id, side); openSheet(id); render(); } })));
   return w;
 }
 
 // ---------------------------------------------------------------- export / import / share
 function exportJSON(){
-  const blob = new Blob([JSON.stringify(state.coll, null, 1)], { type: 'application/json' });
+  const blob = new Blob([JSON.stringify(D(), null, 1)], { type: 'application/json' });
   const a = el('a', { href: URL.createObjectURL(blob), download: `binder-${new Date().toISOString().slice(0, 10)}.json` });
   document.body.append(a); a.click(); a.remove();
 }
 function importJSON(file){
   const rd = new FileReader();
-  rd.onload = () => {
-    try { const d = JSON.parse(rd.result); if (!d.items) throw 0;
-      state.coll = migrate({ version: 2, rateJpyEur: 0.0061, places: [], ...d, updatedAt: Date.now() });
-      state.dirty = true; persistColl(); render(); toast('Importé'); scheduleSync();
-    } catch { toast('Fichier invalide'); }
-  };
+  rd.onload = () => { try { const d = JSON.parse(rd.result);
+    state.data = migrate({ ...d, updatedAt: Date.now() });
+    state.dirty = true; DB.set('kv', 'collection', D()); applyScale(); render(); toast('Importé'); scheduleSync();
+  } catch { toast('Fichier invalide'); } };
   rd.readAsText(file);
 }
 async function shareWant(){
-  const miss = state.checklist.cards.filter(c => !item(c.id).owned);
-  const byPart = {};
-  miss.forEach(c => { (byPart[c.part] ||= []).push(`  n°${c.no} ${c.name} [${c.rarity}]`); });
-  let txt = `${state.checklist.set} — recherchées (${miss.length})\n\n`;
+  const miss = cards().filter(c => !item(c.id).owned), byPart = {};
+  miss.forEach(c => { (byPart[c.part || 'Sans partie'] ||= []).push(`  n°${c.no} ${c.name}${c.rarity ? ' [' + c.rarity + ']' : ''}`); });
+  let txt = `${CC().name} — recherchées (${miss.length})\n\n`;
   for (const p of Object.keys(byPart)) txt += p + '\n' + byPart[p].join('\n') + '\n\n';
-  try { await navigator.share({ title: 'Binder — want list', text: txt }); }
+  try { await navigator.share({ title: 'Binder', text: txt }); }
   catch { try { await navigator.clipboard.writeText(txt); toast('Liste copiée'); } catch { toast('Partage indisponible'); } }
 }
 
 // ---------------------------------------------------------------- migration
-function migrate(c){
-  c = c || {};
-  c.version = 2; c.places = c.places || []; c.items = c.items || {};
-  c.rateJpyEur = c.rateJpyEur || 0.0061;
+function migrate(raw){
+  raw = raw || {};
+  if (raw.collections){ // deja v3
+    const d = { ...blankData(), ...raw };
+    d.version = 3; d.places = d.places || []; d.uiScale = d.uiScale || 1; d.rateJpyEur = d.rateJpyEur || 0.0061;
+    for (const c of Object.values(d.collections)){ c.parts = c.parts || []; c.rarities = c.rarities || []; c.cards = c.cards || []; c.items = c.items || {}; migrateItems(c.items, d); }
+    if (!d.activeCollection || !d.collections[d.activeCollection]) d.activeCollection = Object.keys(d.collections)[0] || '';
+    if (!d.activeCollection){ const id = rid('c'); d.collections[id] = seedCollection(); d.activeCollection = id; }
+    return d;
+  }
+  // v1/v2 : items a plat + checklist bundlee -> une collection "Super Battle"
+  const d = blankData();
+  d.rateJpyEur = raw.rateJpyEur || 0.0061;
+  d.places = raw.places || [];
+  const c = seedCollection();
+  c.items = raw.items || {};
+  migrateItems(c.items, d);
+  const id = rid('c'); d.collections[id] = c; d.activeCollection = id;
+  return d;
+}
+function migrateItems(items, d){
   const map = { NM: 'parfait', EX: 'parfait', GD: 'bon', PL: 'mauvais' };
-  for (const it of Object.values(c.items)){
+  for (const it of Object.values(items || {})){
     if (map[it.cond]) it.cond = map[it.cond];
     if (it.target != null) delete it.target;
     if (it.acqDate != null) delete it.acqDate;
-    if (it.acqWhere){                     // ancien champ texte -> lieu
-      let p = c.places.find(x => x.name.toLowerCase() === String(it.acqWhere).toLowerCase());
-      if (!p){ p = { id: 'l' + Math.random().toString(36).slice(2, 8), name: it.acqWhere }; c.places.push(p); }
+    if (it.acqWhere){
+      let p = (d.places ||= []).find(x => x.name.toLowerCase() === String(it.acqWhere).toLowerCase());
+      if (!p){ p = { id: rid('l'), name: it.acqWhere }; d.places.push(p); }
       it.where = p.id; delete it.acqWhere;
     }
   }
-  return c;
 }
 
 // ---------------------------------------------------------------- boot
-async function loadChecklist(){
-  const r = await fetch('data/cards.json', { cache: 'reload' });
-  const d = await r.json();
-  state.checklist = d;
-  const fp = $('#f-part'), fr = $('#f-rar');
-  fp.length = 1; [...new Set(d.cards.map(c => c.part))].forEach(p => fp.append(el('option', { value: p, text: p })));
-  fr.length = 1; (d.rarities || [...new Set(d.cards.map(c => c.rarity))]).forEach(x => fr.append(el('option', { value: x, text: x })));
-}
 async function boot(){
-  const [coll, settings, sha] = await Promise.all([DB.get('kv', 'collection'), DB.get('kv', 'settings'), DB.get('kv', 'sha')]);
-  if (coll) state.coll = migrate(coll);
+  try { SEED = await (await fetch('data/cards.json', { cache: 'reload' })).json(); } catch { SEED = null; }
+  const [saved, settings, sha] = await Promise.all([DB.get('kv', 'collection'), DB.get('kv', 'settings'), DB.get('kv', 'sha')]);
+  state.data = migrate(saved || null);
   if (settings) state.settings = { path: 'collection.json', ...settings };
   state.sha = sha || null;
-  await loadChecklist();
+  applyScale();
 
   $('#nav').addEventListener('click', e => { const b = e.target.closest('button'); if (b) show(b.dataset.v); });
   $('#sync').addEventListener('click', () => sync(true));
+  $('#coll-pick').addEventListener('change', e => { D().activeCollection = e.target.value; touch(); render(); });
   ['q', 'f-part', 'f-rar', 'f-stat'].forEach(id => $('#' + id).addEventListener('input', renderColl));
+  $('#btn-add-card').addEventListener('click', () => openCardEdit(null));
   $('#sheet-bg').addEventListener('click', closeSheet);
   $('#share-want').addEventListener('click', shareWant);
   $('#btn-export').addEventListener('click', exportJSON);
   $('#btn-import').addEventListener('click', () => $('#file-import').click());
   $('#file-import').addEventListener('change', e => e.target.files[0] && importJSON(e.target.files[0]));
-  $('#btn-reload-check').addEventListener('click', async () => { await loadChecklist(); render(); toast('Checklist rechargée'); });
-  $('#btn-pull').addEventListener('click', () => sync(true));
-  $('#btn-push').addEventListener('click', () => sync(true));
+  $('#add-coll').addEventListener('click', () => { const v = $('#new-coll').value.trim(); if (v){ addCollection(v); $('#new-coll').value = ''; render(); } });
+  $('#seed-sb').addEventListener('click', importSuperBattle);
   $('#add-place').addEventListener('click', () => { const v = $('#new-place').value; if (v.trim()){ addPlace(v); $('#new-place').value = ''; renderSet(); } });
   const saveSettings = () => {
     state.settings = { owner: $('#s-owner').value.trim(), repo: $('#s-repo').value.trim(),
@@ -566,12 +688,11 @@ async function boot(){
     DB.set('kv', 'settings', state.settings); paintSync();
   };
   ['s-owner', 's-repo', 's-path', 's-token'].forEach(id => $('#' + id).addEventListener('change', saveSettings));
-  $('#s-rate').addEventListener('change', () => { state.coll.rateJpyEur = +$('#s-rate').value || 0.0061; touch(); render(); });
+  $('#s-rate').addEventListener('change', () => { D().rateJpyEur = +$('#s-rate').value || 0.0061; touch(); render(); });
 
-  // ecran d'ajustement
   $('#adj-cancel').addEventListener('click', () => closeAdjust(null));
-  $('#adj-skip').addEventListener('click', async () => { const b = await exportCanvas(adjSrc); closeAdjust(b); });
-  $('#adj-ok').addEventListener('click', async () => { const b = await exportCanvas(adjustWarp()); closeAdjust(b); });
+  $('#adj-skip').addEventListener('click', async () => closeAdjust(await exportCanvas(adjSrc)));
+  $('#adj-ok').addEventListener('click', async () => closeAdjust(await exportCanvas(adjustWarp())));
   $('#adj-rot').addEventListener('click', adjustRotate);
   addEventListener('resize', () => { if ($('#adjust').classList.contains('open')) layoutAdjust(false); });
 

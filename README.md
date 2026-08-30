@@ -1,31 +1,56 @@
 # Binder
 
-Suivi de collection de cartes — **hors-ligne d'abord**, pensé pour cocher/noter
+Suivi de collections de cartes — **hors-ligne d'abord**, pensé pour cocher/noter
 sur le terrain (sous-sol de boutique, aucun réseau). Les données vivent sur le
-téléphone (IndexedDB) et se synchronisent sur GitHub dès qu'il y a du réseau.
+téléphone (IndexedDB) et se synchronisent **automatiquement** sur GitHub dès
+qu'il y a du réseau.
 
-> **v1 — premier jet.** La checklist (`data/cards.json`) est **factice** :
-> ~27 cartes Dragon Ball Z *Super Battle* pour montrer le fonctionnement.
-> À remplacer par la vraie liste (Parts 1–7).
+> Générique : une installation peut suivre **plusieurs collections**. La première
+> livrée est un modèle *Dragon Ball Z — Super Battle* (checklist `data/cards.json`
+> encore partielle, ~27 cartes de démonstration, à compléter avec les vraies
+> Parts).
 
 ---
 
 ## Ce que ça fait
 
-- **Collection** : liste filtrable (partie, rareté, manquantes / possédées /
-  doublons / wishlist, recherche n° ou nom). Un tap `✓` = « je l'ai » ;
-  `+ / −` pour les exemplaires. Barre d'avancement globale et par partie.
-- **Fiche carte** (tap sur une ligne) : état (NM/EX/GD/PL), priorité wishlist,
-  prix cible et prix payé (¥ + € via un taux réglable), date et lieu d'achat,
-  notes, **photo recto + verso** (appareil photo direct sur mobile).
+- **Collection** : choix de la collection en haut, puis liste filtrable (partie,
+  rareté, manquantes / possédées / doublons / wishlist, recherche n° ou nom).
+  Un tap `✓` = « je l'ai » ; `+ / −` pour les exemplaires. Barre d'avancement
+  globale et par partie. Bouton **Ajouter une carte**.
+- **Fiche carte** (tap sur une ligne) : possession, exemplaires, état
+  (parfait / bon / mauvais), priorité wishlist, prix d'achat (¥ + € via un taux
+  réglable), lieu d'achat (liste réutilisable), notes, **photo recto + verso**
+  (appareil photo direct, ou coller depuis le presse-papier ; recadrage +
+  redressement intégrés). Depuis la fiche : **Modifier** ou **Supprimer** la carte.
 - **Manquantes** : la liste de courses, groupée par partie, triée par priorité.
   Bouton **Partager** (ou copie) pour la montrer au vendeur.
 - **Doublons** : ce que tu as en trop.
-- **Résumé** : avancement par partie / rareté, argent investi, budget restant
-  (somme des prix cibles des cartes manquantes).
+- **Résumé** : avancement par partie / rareté, argent investi, dépenses par lieu.
+- **Réglages** : taille du texte, gestion des collections, des parties et
+  raretés de la collection active, des lieux, de la synchro GitHub, du taux ¥→€
+  et sauvegarde locale `.json`.
 
-Chaque variante (Regular / Prism / Special) est une entrée distincte : tu peux
+Chaque variante (Regular / Prism / Special…) est une carte distincte : tu peux
 avoir la regular et chercher la prism du même n°.
+
+---
+
+## Collections, parties, cartes
+
+- **Collection** : un jeu complet à suivre (Super Battle, une autre série…).
+  Réglages → *Collections* : créer / renommer / activer / supprimer. Le bouton
+  *Importer le modèle « Super Battle »* (re)charge la checklist livrée sans
+  toucher à ta progression existante.
+- **Partie** (terme officiel *Carddass* : 弾 / *dan*, « Part ») : les installments
+  d'une collection (Part 1 … Part 7, sets spéciaux…). Réglages →
+  *Collection active* → *Parties*.
+- **Rareté** : Regular, Prism, Special… éditable par collection.
+- **Carte** : n°, nom, nom japonais, partie, rareté. Ajout via le bouton de la
+  vue Collection ; modification / suppression depuis la fiche.
+
+Renommer une partie ou une rareté met à jour toutes les cartes concernées.
+Supprimer une carte efface aussi son état et ses photos.
 
 ---
 
@@ -33,8 +58,9 @@ avoir la regular et chercher la prism du même n°.
 
 Après le **premier chargement avec réseau**, un *service worker* met l'app en
 cache : elle s'ouvre ensuite sans connexion. Toutes les modifs sont écrites
-immédiatement en local. La synchro GitHub se fait au retour du réseau, à
-l'ouverture, ~8 s après une modif, ou via le bouton en haut à droite.
+immédiatement en local. La synchro GitHub part **toute seule** ~8 s après chaque
+changement, à l'ouverture et au retour du réseau ; touche l'indicateur en haut à
+droite pour forcer un envoi.
 
 **Sauvegarde manuelle** (filet de sécurité) : Réglages → *Exporter (.json)*.
 En voyage, exporte de temps en temps et mets le fichier à l'abri.
@@ -52,13 +78,13 @@ GitHub → Settings → Developer settings → **Fine-grained tokens** → *Gene
 - *Permissions* → **Contents : Read and write**
 - Expiration : 90 jours (à renouveler)
 
-### 3. Dans l'app → Réglages
+### 3. Dans l'app → Réglages → Synchronisation GitHub
 - Propriétaire : ton pseudo GitHub
 - Dépôt : `binder-collection`
 - Fichier : `collection.json`
 - Jeton : colle le `github_pat_…`
 
-Le jeton reste **sur l'appareil** (stockage local). Il n'y a pas de serveur
+Le jeton reste **sur l'appareil** (IndexedDB). Il n'y a pas de serveur
 intermédiaire : l'app parle directement à l'API GitHub (le fichier
 `collection.json` est créé au premier envoi).
 
@@ -75,10 +101,25 @@ Ouvre l'URL GitHub Pages dans Chrome → menu → **Ajouter à l'écran d'accuei
 | `app.js` | toute la logique (état, IndexedDB, rendu, synchro) |
 | `sw.js` | service worker (ouverture hors-ligne) |
 | `manifest.webmanifest` | métadonnées PWA |
-| `data/cards.json` | **la checklist** (à compléter) |
+| `data/cards.json` | **modèle Super Battle** (à compléter) |
 | `assets/` | icônes |
 
-### Mettre à jour la checklist sans perdre ta progression
-Ton état est stocké **à part** (clé = `id` de la carte). Tu peux corriger /
-étoffer `data/cards.json` : les nouvelles cartes apparaissent « manquantes »,
-le reste est préservé. Bouton *Recharger la checklist* dans Réglages.
+### Format synchronisé (`collection.json`)
+
+```
+{ version: 3, updatedAt, rateJpyEur, uiScale,
+  places: [{ id, name }],
+  activeCollection: "<id>",
+  collections: {
+    "<id>": {
+      name, parts: [...], rarities: [...],
+      cards: [{ id, part, no, name, nameJp, rarity }],
+      items: { "<cardId>": { owned, qty, cond, wish, paid, where, notes } }
+    }
+  }
+}
+```
+
+L'état (`items`) est indexé par `id` de carte, séparé de la checklist : tu peux
+corriger / étoffer les cartes sans perdre ta progression. La fusion au moment de
+la synchro donne la priorité aux modifications locales.

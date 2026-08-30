@@ -16,13 +16,13 @@
     --fond:#232323; --panneau:#1e1e1e; --carte:#2b2b2b; --bordure:#3a3a3a;
     --accent:#3794ff; --texte:#e6e6e6; --texte2:#9a9a9a;
     --ok:#66bb6a; --manque:#ff5252; --prism:#c07be0; --special:#ffc061;
-    --r:9px;
+    --r:9px; --ui:1;
   }
   *{box-sizing:border-box;overflow-wrap:anywhere}
   html,body{margin:0;max-width:100%;overflow-x:hidden}
   body{background:var(--fond);color:var(--texte);
-    font:16.5px/1.5 "Segoe UI",system-ui,-apple-system,sans-serif;
-    -webkit-tap-highlight-color:transparent}
+    font:16px/1.5 "Segoe UI",system-ui,-apple-system,sans-serif;
+    -webkit-tap-highlight-color:transparent;zoom:var(--ui)}
   .wrap{max-width:860px;margin:0 auto;padding:12px 14px 104px}
   a{color:var(--accent)}
   button,input,select,textarea{font:inherit;color:var(--texte)}
@@ -32,8 +32,9 @@
     padding:12px 15px;cursor:pointer;font-size:15px}
   button:active{opacity:.55}
   button.primary{border-color:var(--accent);color:var(--accent);font-weight:bold}
+  button.danger{border-color:#6b2a2a;color:#ff8a80}
 
-  header{display:flex;align-items:center;gap:10px;padding:6px 2px 12px}
+  header{display:flex;align-items:center;gap:10px;padding:6px 2px 10px}
   header h1{font-size:22px;margin:0;letter-spacing:1.5px}
   header .sync{margin-left:auto;font-size:12.5px;color:var(--texte2);text-align:right;
     cursor:pointer;line-height:1.35}
@@ -41,18 +42,22 @@
   header .sync.dirty b{color:var(--special)}
   header .sync.err b{color:var(--manque)}
 
+  #collbar{display:flex;gap:8px;align-items:center;margin-bottom:12px}
+  #collbar select{flex:1}
+
   nav{position:fixed;left:0;right:0;bottom:0;display:flex;gap:2px;
     background:var(--panneau);border-top:1px solid var(--bordure);z-index:20;
-    padding:5px 5px calc(6px + env(safe-area-inset-bottom))}
-  nav button{flex:1;background:transparent;border:none;border-radius:8px;
-    padding:9px 2px;font-size:12.5px;color:var(--texte2);display:flex;
+    padding:6px 5px calc(7px + env(safe-area-inset-bottom))}
+  nav button{flex:1;background:transparent;border:none;border-radius:9px;
+    padding:7px 2px 6px;font-size:11.5px;color:var(--texte2);display:flex;
     flex-direction:column;align-items:center;gap:3px}
-  nav button .ic{font-size:21px;line-height:1}
+  nav button svg{width:24px;height:24px;display:block}
   nav button[aria-selected="true"]{color:var(--accent)}
 
   .bar{display:flex;gap:7px;flex-wrap:wrap;margin-bottom:12px}
   .bar>*{flex:1 1 30%;min-width:0}
   .bar input[type=search]{flex:1 1 100%}
+  .addbtn{width:100%;margin-bottom:12px}
 
   .prog{background:var(--panneau);border:1px solid var(--bordure);border-radius:10px;
     padding:12px 14px;margin-bottom:12px}
@@ -75,10 +80,9 @@
   .card .nm{font-weight:600;font-size:16.5px}
   .card .sub{font-size:13px;color:var(--texte2);margin-top:2px}
   .tag{border:1px solid;border-radius:5px;padding:1px 7px;font-size:12px;font-weight:bold;
-    line-height:19px;display:inline-block;margin-left:5px;vertical-align:1px}
-  .tag.Prism{color:var(--prism);border-color:var(--prism)}
-  .tag.Regular{color:var(--texte2);border-color:var(--texte2)}
-  .tag.Special{color:var(--special);border-color:var(--special)}
+    line-height:19px;display:inline-block;margin-left:5px;vertical-align:1px;white-space:nowrap}
+  .tag.rare{color:var(--prism);border-color:var(--prism)}
+  .tag.norm{color:var(--texte2);border-color:var(--texte2)}
   .tag.wish{color:var(--special);border-color:var(--special)}
   .card .right{display:flex;align-items:center;gap:10px;flex:none}
   .qty{display:flex;align-items:center;gap:5px}
@@ -91,7 +95,6 @@
 
   .vide{color:var(--texte2);text-align:center;padding:44px 12px;font-size:15px}
 
-  /* feuille de detail */
   .sheet-bg{position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:30;display:none}
   .sheet-bg.open{display:block}
   .sheet{position:fixed;left:0;right:0;bottom:0;max-height:93vh;overflow:auto;z-index:31;
@@ -115,9 +118,11 @@
   .imgslot .acts{display:flex;gap:4px;margin-top:5px}
   .imgslot .acts button{flex:1;font-size:12px;padding:7px 2px}
   .imgslot input{display:none}
-  .seg{display:flex;gap:5px;margin-top:6px}
-  .seg button{flex:1;padding:11px 3px;font-size:14.5px}
+  .seg{display:flex;gap:5px;margin-top:6px;flex-wrap:wrap}
+  .seg button{flex:1 1 60px;padding:11px 3px;font-size:14.5px}
   .seg button.sel{border-color:var(--accent);color:var(--accent);font-weight:bold}
+  .sheet .edit-actions{display:flex;gap:8px;margin-top:18px}
+  .sheet .edit-actions button{flex:1;font-size:13px;padding:10px 4px}
 
   .set{background:var(--carte);border:1px solid var(--bordure);border-radius:11px;
     padding:14px;margin:12px 0}
@@ -125,28 +130,25 @@
   .set label{display:block;font-size:13.5px;color:var(--texte2);margin-top:10px}
   .hint{font-size:12.5px;color:var(--texte2);margin-top:5px}
   .lieu{display:flex;gap:8px;align-items:center;margin-top:8px}
-  .lieu input{flex:1}
+  .lieu input,.lieu select{flex:1}
   .lieu button{flex:none;width:auto;padding:9px 12px}
   table{width:100%;border-collapse:collapse}
   table td{padding:6px 2px;border-bottom:1px solid var(--bordure);font-size:14px}
   table td:last-child{text-align:right;white-space:nowrap}
 
-  .toast{position:fixed;left:50%;bottom:76px;transform:translateX(-50%);
+  .toast{position:fixed;left:50%;bottom:82px;transform:translateX(-50%);
     background:#000;border:1px solid var(--bordure);border-radius:9px;padding:10px 16px;
     font-size:13.5px;z-index:60;opacity:0;transition:opacity .2s;pointer-events:none;max-width:90%}
   .toast.show{opacity:1}
   [hidden]{display:none!important}
 
-  /* ecran d'ajustement d'image */
-  #adjust{position:fixed;inset:0;background:#111;z-index:50;display:none;
-    flex-direction:column}
+  #adjust{position:fixed;inset:0;background:#111;z-index:50;display:none;flex-direction:column}
   #adjust.open{display:flex}
   #adjust .stage{flex:1;position:relative;overflow:hidden;touch-action:none}
   #adjust img{position:absolute;left:0;top:0;user-select:none;-webkit-user-drag:none}
   #adjust svg{position:absolute;inset:0;pointer-events:none}
-  #adjust .h{position:absolute;width:44px;height:44px;margin:-22px 0 0 -22px;
-    border-radius:50%;border:3px solid var(--accent);background:rgba(55,148,255,.25);
-    touch-action:none}
+  #adjust .h{position:absolute;width:46px;height:46px;margin:-23px 0 0 -23px;border-radius:50%;
+    border:3px solid var(--accent);background:rgba(55,148,255,.25);touch-action:none}
   #adjust .toolbar{display:flex;gap:8px;padding:12px 12px calc(12px + env(safe-area-inset-bottom))}
   #adjust .toolbar button{flex:1;font-size:15px;padding:14px 4px}
 </style>
@@ -160,6 +162,9 @@
 
   <main>
     <section id="v-coll">
+      <div id="collbar">
+        <select id="coll-pick"></select>
+      </div>
       <div class="prog" id="prog"></div>
       <div class="bar">
         <input type="search" id="q" placeholder="n&deg; ou nom" inputmode="search">
@@ -173,17 +178,18 @@
           <option value="wish">Wishlist</option>
         </select>
       </div>
+      <button class="addbtn primary" id="btn-add-card">&#65291; Ajouter une carte</button>
       <div id="list"></div>
     </section>
 
     <section id="v-want" hidden>
-      <p class="hint">Les cartes manquantes, group&eacute;es par partie &mdash; ta liste de courses.</p>
+      <p class="hint">Cartes manquantes, group&eacute;es par partie.</p>
       <button id="share-want">Partager la liste</button>
       <div id="wantlist" style="margin-top:10px"></div>
     </section>
 
     <section id="v-dup" hidden>
-      <p class="hint">Ce que tu as en double &mdash; pour vendre / &eacute;changer.</p>
+      <p class="hint">Ce que tu as en double.</p>
       <div id="duplist"></div>
     </section>
 
@@ -193,24 +199,35 @@
 
     <section id="v-set" hidden>
       <div class="set">
-        <h3>Lieux</h3>
-        <div class="hint">Cr&eacute;e tes lieux d'achat une fois ; toutes les cartes qui en viennent partagent la m&ecirc;me valeur.</div>
+        <h3>Affichage</h3>
+        <label>Taille du texte</label>
+        <div class="seg" id="ui-scale"></div>
+      </div>
+
+      <div class="set">
+        <h3>Collections</h3>
+        <div id="collections"></div>
+        <div class="lieu"><input id="new-coll" placeholder="Nouvelle collection"><button id="add-coll">Cr&eacute;er</button></div>
+        <div class="lieu"><button id="seed-sb" style="width:100%">Importer le mod&egrave;le &laquo; Super Battle &raquo;</button></div>
+      </div>
+
+      <div class="set" id="coll-detail"></div>
+
+      <div class="set">
+        <h3>Lieux d'achat</h3>
+        <div class="hint">Cr&eacute;e tes lieux une fois ; les cartes qui en viennent partagent la valeur.</div>
         <div id="places"></div>
-        <div class="lieu"><input id="new-place" placeholder="Nouveau lieu (ex. Mandarake Nakano)"><button id="add-place">Ajouter</button></div>
+        <div class="lieu"><input id="new-place" placeholder="ex. Mandarake Nakano"><button id="add-place">Ajouter</button></div>
       </div>
 
       <div class="set">
         <h3>Synchronisation GitHub</h3>
+        <div class="hint">Automatique &agrave; chaque changement (quand il y a du r&eacute;seau). Touche l'indicateur en haut pour forcer.</div>
         <label>Propri&eacute;taire (owner)<input id="s-owner" placeholder="Arkogelul"></label>
-        <label>D&eacute;p&ocirc;t priv&eacute; des donn&eacute;es<input id="s-repo" placeholder="binder-collection"></label>
+        <label>D&eacute;p&ocirc;t priv&eacute;<input id="s-repo" placeholder="binder-collection"></label>
         <label>Fichier<input id="s-path" placeholder="collection.json"></label>
         <label>Jeton (fine-grained, Contents: read/write)
           <input id="s-token" type="password" placeholder="github_pat_..."></label>
-        <div class="hint">Le jeton reste sur cet appareil. Pas de serveur interm&eacute;diaire.</div>
-        <div class="seg" style="margin-top:12px">
-          <button id="btn-pull">Tirer</button>
-          <button id="btn-push" class="primary">Pousser</button>
-        </div>
       </div>
 
       <div class="set">
@@ -227,22 +244,31 @@
         <input id="file-import" type="file" accept="application/json" hidden>
         <div class="hint" id="stat-local"></div>
       </div>
-
-      <div class="set">
-        <h3>Checklist</h3>
-        <div class="hint" id="stat-check"></div>
-        <button id="btn-reload-check" style="margin-top:10px">Recharger la checklist</button>
-      </div>
     </section>
   </main>
 </div>
 
 <nav id="nav">
-  <button data-v="coll" aria-selected="true"><span class="ic">&#9635;</span>Collection</button>
-  <button data-v="want"><span class="ic">&#128722;</span>Manquantes</button>
-  <button data-v="dup"><span class="ic">&#128203;</span>Doublons</button>
-  <button data-v="sum"><span class="ic">&#931;</span>R&eacute;sum&eacute;</button>
-  <button data-v="set"><span class="ic">&#9881;</span>R&eacute;glages</button>
+  <button data-v="coll" aria-selected="true">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
+      <rect x="4" y="3" width="12" height="16" rx="2"/><path d="M8 6.5v9M8 20l8-1.6a2 2 0 0 0 1.6-2.3L15.8 5"/></svg>
+    Collection</button>
+  <button data-v="want">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M5 8h14l-1.2 11.2A2 2 0 0 1 15.8 21H8.2a2 2 0 0 1-2-1.8L5 8Z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/><path d="M9.5 13.5l1.7 1.7 3.3-3.3"/></svg>
+    Manquantes</button>
+  <button data-v="dup">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
+      <rect x="8" y="7" width="11" height="14" rx="2"/><path d="M15 7V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h1"/></svg>
+    Doublons</button>
+  <button data-v="sum">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M4 20h16"/><rect x="5" y="12" width="3.6" height="6" rx="1"/><rect x="10.2" y="8" width="3.6" height="10" rx="1"/><rect x="15.4" y="4" width="3.6" height="14" rx="1"/></svg>
+    R&eacute;sum&eacute;</button>
+  <button data-v="set">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="12" cy="12" r="3.2"/><path d="M12 3.5v2.2M12 18.3v2.2M4.9 4.9l1.6 1.6M17.5 17.5l1.6 1.6M3.5 12h2.2M18.3 12h2.2M4.9 19.1l1.6-1.6M17.5 6.5l1.6-1.6"/></svg>
+    R&eacute;glages</button>
 </nav>
 
 <div class="sheet-bg" id="sheet-bg"></div>
@@ -262,7 +288,6 @@
 </div>
 
 <div class="toast" id="toast"></div>
-
 <script src="app.js"></script>
 </body>
 </html>
