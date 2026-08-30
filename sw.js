@@ -1,5 +1,5 @@
 /* Binder — service worker : l'app s'ouvre hors-ligne. */
-const CACHE = 'binder-v3.1';
+const CACHE = 'binder-v3.1.1';
 const CV_CACHE = 'binder-opencv';        // gros modules de detection, gardes entre versions
 const SHELL = [
   './', './index.html', './app.js', './manifest.webmanifest',

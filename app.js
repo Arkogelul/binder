@@ -68,12 +68,12 @@ const cards = () => CC().cards;
 const item = id => CC().items[id] || {};
 
 function blankData(){ return { version: 3, updatedAt: 0, rateJpyEur: 0.0061, uiScale: 1, places: [], activeCollection: '', collections: {} }; }
-function newCollection(name){ return { name: name || 'Sans nom', parts: [], rarities: ['Standard'], cards: [], items: {} }; }
+function newCollection(name){ return { name: name || 'Sans nom', parts: [], rarities: ['Standard'], cards: [], items: {}, cardW: 63, cardH: 88 }; }
 function seedCollection(){
   const s = SEED || { set: 'Collection', rarities: ['Standard'], cards: [] };
   return { name: s.set || 'Collection', rarities: s.rarities || [...new Set(s.cards.map(c => c.rarity))],
            parts: s.parts || [...new Set(s.cards.map(c => c.part))],
-           cards: s.cards.map(c => ({ ...c })), items: {} };
+           cards: s.cards.map(c => ({ ...c })), items: {}, cardW: 52.5, cardH: 79 };
 }
 
 let saveT;
@@ -248,7 +248,8 @@ async function adjustWarp(){
   const { s, ox, oy } = adjSrc._disp;
   const q = adjPts.map(p => ({ x: (p.x - ox) / s, y: (p.y - oy) / s }));     // coords image
   const w = Math.max(80, Math.round((dist(q[0], q[1]) + dist(q[3], q[2])) / 2));
-  const h = Math.max(80, Math.round(w / CARD_RATIO));                        // ratio verrouille
+  const h = Math.max(80, Math.round(w / cardRatio()));                       // ratio verrouille
+  if (state.settings.autoDetect === false) return affineWarp(q, w, h);       // module OpenCV desactive
   try {
     const cv = await ensureCv();
     const src = cv.imread(adjSrc), dst = new cv.Mat();
@@ -291,7 +292,15 @@ async function pasteImageTo(id, side){
 }
 
 // ---------------------------------------------------------------- detection carte (A + C + D)
-const CARD_RATIO = 52.5 / 79;                    // largeur / hauteur — carddass Super Battle
+const CARD_FORMATS = [                           // largeur x hauteur en mm
+  { k: 'carddass', label: 'Carddass japonais (52,5 × 79)', w: 52.5, h: 79 },
+  { k: 'tcg', label: 'Standard TCG (63 × 88)', w: 63, h: 88 },
+  { k: 'mini', label: 'Mini / Yu-Gi-Oh JP (59 × 86)', w: 59, h: 86 },
+  { k: 'tarot', label: 'Tarot (70 × 120)', w: 70, h: 120 },
+];
+const DEFAULT_RATIO = 52.5 / 79;
+const cardWH = () => { const c = CC(); return { w: +c.cardW || 52.5, h: +c.cardH || 79 }; };
+const cardRatio = () => { const { w, h } = cardWH(); return h ? w / h : DEFAULT_RATIO; };
 let _cvP = null;
 const cvReady = () => !!(window.cv && window.cv.Mat);
 function setCvStatus(t){ const e = $('#cv-status'); if (e) e.textContent = t; }
@@ -327,12 +336,13 @@ function orderQuad(p){                             // -> [tl, tr, br, bl]
   return [bySum[0], byDif[0], bySum[3], byDif[3]];
 }
 function polyArea(q){ let a = 0; for (let i = 0; i < q.length; i++){ const j = (i + 1) % q.length; a += q[i].x * q[j].y - q[j].x * q[i].y; } return Math.abs(a) / 2; }
-function quadScore(q, W, H){
+function quadScore(q, W, H, ratio){
   if (!q || q.length !== 4 || q.some(p => !isFinite(p.x) || !isFinite(p.y))) return 0;
+  const target = ratio || cardRatio();
   const w = (dist(q[0], q[1]) + dist(q[3], q[2])) / 2;
   const h = (dist(q[0], q[3]) + dist(q[1], q[2])) / 2;
   if (w < 24 || h < 24) return 0;
-  const arScore = Math.max(0, 1 - Math.abs(w / h - CARD_RATIO) / CARD_RATIO);
+  const arScore = Math.max(0, 1 - Math.abs(w / h - target) / target);
   const frac = polyArea(q) / (W * H);
   const areaScore = frac < 0.08 ? frac / 0.08 : Math.max(0, Math.min(1, (0.98 - frac) / 0.6 + 0.25));
   let ang = 0;
@@ -376,7 +386,7 @@ function _houghQuad(edges, W, H){
 }
 function cvDetectQuad(srcCanvas, work = 900){
   if (!cvReady()) return null;
-  const cv = window.cv;
+  const cv = window.cv, ratio = cardRatio();
   const scale = Math.min(1, work / Math.max(srcCanvas.width, srcCanvas.height));
   const W = Math.round(srcCanvas.width * scale), H = Math.round(srcCanvas.height * scale);
   const small = canvas(W, H); small.getContext('2d').drawImage(srcCanvas, 0, 0, W, H);
@@ -394,13 +404,13 @@ function cvDetectQuad(srcCanvas, work = 900){
       const c = contours.get(i), peri = cv.arcLength(c, true), approx = new cv.Mat();
       cv.approxPolyDP(c, approx, 0.02 * peri, true);
       if (approx.rows === 4 && cv.isContourConvex(approx)){
-        const q = _matToQuad(approx), sc = quadScore(q, W, H);
+        const q = _matToQuad(approx), sc = quadScore(q, W, H, ratio);
         if (sc > bestScore){ bestScore = sc; best = q; }
       }
       approx.delete(); c.delete();
     }
     if (!best || bestScore < 0.5){
-      const hq = _houghQuad(edges, W, H), sc = hq ? quadScore(hq, W, H) : 0;
+      const hq = _houghQuad(edges, W, H), sc = hq ? quadScore(hq, W, H, ratio) : 0;
       if (sc > bestScore){ bestScore = sc; best = hq; }
     }
   } catch (e){ console.warn('cvDetectQuad', e); }
@@ -424,10 +434,13 @@ async function autoDetect(srcCanvas){
 }
 
 // ---- capture avec cadre-guide (A) ----
-let camStream = null, camTarget = null, camTimer = null, camLock = 0;
+// La detection tourne UNIQUEMENT sur la photo prise (dans openAdjust), jamais
+// image par image : pas de boucle OpenCV sur le fil principal pendant l'apercu.
+let camStream = null, camTarget = null;
 async function openCamera(id, side){
   if (!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)){ toast('Caméra indisponible'); return; }
-  camTarget = { id, side }; camLock = 0;
+  camTarget = { id, side };
+  $('#cam-frame').style.aspectRatio = String(cardRatio());
   try {
     camStream = await navigator.mediaDevices.getUserMedia({
       video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
@@ -435,30 +448,14 @@ async function openCamera(id, side){
   const v = $('#cam-video'); v.srcObject = camStream;
   try { await v.play(); } catch {}
   $('#cam').classList.add('open');
-  if (state.settings.autoDetect) ensureCv().then(camAutoStart).catch(() => {});
-}
-function camAutoStart(){
-  clearInterval(camTimer);
-  camTimer = setInterval(() => {
-    if (!$('#cam').classList.contains('open')){ clearInterval(camTimer); return; }
-    if (!$('#cam-auto').checked || !cvReady()){ $('#cam').classList.remove('locked'); return; }
-    const v = $('#cam-video'); if (!v.videoWidth) return;
-    const gw = Math.min(480, v.videoWidth), gh = Math.round(gw * v.videoHeight / v.videoWidth);
-    const g = canvas(gw, gh); g.getContext('2d').drawImage(v, 0, 0, gw, gh);
-    const r = cvDetectQuad(g, 480), good = !!(r && r.score >= 0.62);
-    $('#cam').classList.toggle('locked', good);
-    camLock = good ? camLock + 1 : 0;
-    if (camLock >= 3) camCapture();
-  }, 320);
 }
 function stopCam(){
-  clearInterval(camTimer); camTimer = null;
   if (camStream){ camStream.getTracks().forEach(t => t.stop()); camStream = null; }
   const v = $('#cam-video'); if (v) v.srcObject = null;
-  $('#cam').classList.remove('open', 'locked');
+  $('#cam').classList.remove('open');
 }
 function camCapture(){
-  const v = $('#cam-video'); if (!v || !v.videoWidth) return;
+  const v = $('#cam-video'); if (!v || !v.videoWidth){ toast('Caméra pas prête'); return; }
   const c = canvas(v.videoWidth, v.videoHeight);
   c.getContext('2d').drawImage(v, 0, 0);
   const t = camTarget;
@@ -497,6 +494,7 @@ function mergeInto(remote){
     (rc.cards || []).forEach(c => { if (!known.has(c.id)) lc.cards.push(c); });
     lc.parts = [...new Set([...(lc.parts || []), ...(rc.parts || [])])];
     lc.rarities = [...new Set([...(lc.rarities || []), ...(rc.rarities || [])])];
+    lc.cardW = lc.cardW || rc.cardW; lc.cardH = lc.cardH || rc.cardH;
   }
   const pid = new Set((D().places || []).map(p => p.id));
   (remote.places || []).forEach(p => { if (!pid.has(p.id)) D().places.push(p); });
@@ -654,6 +652,24 @@ function renderSum(){
     <div class="set"><h3>Dépenses par lieu</h3><table>${byLieu}</table></div>`;
 }
 
+function setCardFormat(w, h){ const c = CC(); if (+w) c.cardW = +w; if (+h) c.cardH = +h; touch(); renderSet(); }
+function cardFormatBox(){
+  const { w, h } = cardWH();
+  const box = el('div');
+  const sel = el('select');
+  CARD_FORMATS.forEach(f => sel.append(el('option', { value: f.k, text: f.label })));
+  sel.append(el('option', { value: 'custom', text: 'Perso…' }));
+  const hit = CARD_FORMATS.find(f => Math.abs(f.w - w) < 0.05 && Math.abs(f.h - h) < 0.05);
+  sel.value = hit ? hit.k : 'custom';
+  sel.onchange = () => { const f = CARD_FORMATS.find(x => x.k === sel.value); if (f) setCardFormat(f.w, f.h); else renderSet(); };
+  const wi = el('input', { type: 'number', step: '0.5', min: '10', placeholder: 'larg.' }); wi.value = w;
+  const hi = el('input', { type: 'number', step: '0.5', min: '10', placeholder: 'haut.' }); hi.value = h;
+  wi.onchange = () => setCardFormat(wi.value, hi.value);
+  hi.onchange = () => setCardFormat(wi.value, hi.value);
+  box.append(sel, el('div', { class: 'lieu', style: 'margin-top:8px' },
+    wi, el('span', { text: '× mm', style: 'flex:none;color:var(--texte2)' }), hi));
+  return box;
+}
 function editableList(arr, onRename, onDel, onAdd, ph){
   const wrap = el('div');
   arr.forEach(v => {
@@ -693,6 +709,7 @@ function renderSet(){
     editableList(CC().parts, renamePart, delPart, addPart, 'ex. Part 1'));
   dt.append(el('div', { class: 'hint', text: 'Raretés' }),
     editableList(CC().rarities, renameRarity, delRarity, addRarity, 'ex. Prism'));
+  dt.append(el('div', { class: 'hint', text: 'Format des cartes — cadre photo + redressement' }), cardFormatBox());
 
   // lieux
   const pb = $('#places'); pb.innerHTML = '';
@@ -849,7 +866,11 @@ function migrate(raw){
   if (raw.collections){ // deja v3
     const d = { ...blankData(), ...raw };
     d.version = 3; d.places = d.places || []; d.uiScale = d.uiScale || 1; d.rateJpyEur = d.rateJpyEur || 0.0061;
-    for (const c of Object.values(d.collections)){ c.parts = c.parts || []; c.rarities = c.rarities || []; c.cards = c.cards || []; c.items = c.items || {}; migrateItems(c.items, d); }
+    for (const c of Object.values(d.collections)){
+      c.parts = c.parts || []; c.rarities = c.rarities || []; c.cards = c.cards || []; c.items = c.items || {};
+      if (!c.cardW || !c.cardH){ const sb = /super\s*battle/i.test(c.name || ''); c.cardW = sb ? 52.5 : 63; c.cardH = sb ? 79 : 88; }
+      migrateItems(c.items, d);
+    }
     if (!d.activeCollection || !d.collections[d.activeCollection]) d.activeCollection = Object.keys(d.collections)[0] || '';
     if (!d.activeCollection){ const id = rid('c'); d.collections[id] = seedCollection(); d.activeCollection = id; }
     return d;
@@ -921,7 +942,6 @@ async function boot(){
   $('#adj-full').addEventListener('click', resetPts);
   $('#cam-cancel').addEventListener('click', stopCam);
   $('#cam-shot').addEventListener('click', camCapture);
-  $('#cam-auto').addEventListener('change', e => { if (e.target.checked) camAutoStart(); else $('#cam').classList.remove('locked'); });
   addEventListener('resize', () => { if ($('#adjust').classList.contains('open')) layoutAdjust(false); });
 
   window.addEventListener('online', () => { paintSync(); sync(); });

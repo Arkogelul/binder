@@ -160,9 +160,8 @@
   #cam video{width:100%;height:100%;object-fit:cover;background:#000}
   #cam .guide{position:absolute;inset:0;pointer-events:none}
   #cam .frame{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
-    width:min(78vw,58vh);aspect-ratio:52.5/79;border:2px solid #fff;border-radius:14px;
-    box-shadow:0 0 0 4000px rgba(0,0,0,.42);transition:border-color .15s}
-  #cam.locked .frame{border-color:var(--ok);box-shadow:0 0 0 4000px rgba(0,0,0,.28)}
+    width:min(80vw,52vh);max-height:66vh;aspect-ratio:52.5/79;border:2px solid #fff;
+    border-radius:14px;box-shadow:0 0 0 4000px rgba(0,0,0,.42)}
   #cam .tip{position:absolute;left:0;right:0;top:0;text-align:center;padding:10px;
     font-size:13.5px;color:#eee;background:linear-gradient(#000a,#0000)}
   #cam .bar{display:flex;align-items:center;gap:10px;
@@ -170,8 +169,6 @@
   #cam .bar button{flex:none;background:#1c1c1c}
   #cam .shutter{flex:1;height:58px;border-radius:30px;border-color:#fff;color:#fff;
     font-size:16px;font-weight:bold}
-  #cam .auto{display:flex;align-items:center;gap:6px;font-size:12.5px;color:#bbb}
-  #cam .auto input{width:auto}
   .opt{display:flex;align-items:center;gap:10px;margin-top:10px;font-size:14px}
   .opt input{width:auto;flex:none}
 </style>
@@ -230,9 +227,9 @@
       <div class="set">
         <h3>Photo des cartes</h3>
         <label class="opt"><input type="checkbox" id="opt-autodetect">
-          D&eacute;tection auto de la carte</label>
-        <div class="hint" id="cv-status">Module de d&eacute;tection (~10&nbsp;Mo) t&eacute;l&eacute;charg&eacute; &agrave; la premi&egrave;re photo, puis gard&eacute; hors-ligne.</div>
-        <div class="hint">Redressement en vraie perspective, sortie au format carte. Tu peux toujours corriger les 4&nbsp;coins &agrave; la main.</div>
+          D&eacute;tection auto + redressement perspective</label>
+        <div class="hint" id="cv-status">Module OpenCV (~10&nbsp;Mo) t&eacute;l&eacute;charg&eacute; apr&egrave;s ta premi&egrave;re photo, puis gard&eacute; hors-ligne.</div>
+        <div class="hint">Coch&eacute; : les 4&nbsp;coins sont plac&eacute;s tout seuls sur la photo prise et le redressement est en vraie perspective. D&eacute;coch&eacute; : coins &agrave; placer &agrave; la main, redressement simple. Le <b>format des cartes</b> (cadre + sortie) se r&egrave;gle par collection, plus bas.</div>
       </div>
 
       <div class="set">
@@ -325,12 +322,11 @@
   <div class="view">
     <video id="cam-video" playsinline muted></video>
     <div class="guide"><div class="frame" id="cam-frame"></div></div>
-    <div class="tip" id="cam-tip">Place la carte dans le cadre</div>
+    <div class="tip" id="cam-tip">Aligne la carte dans le cadre, puis touche Photo</div>
   </div>
   <div class="bar">
     <button id="cam-cancel">Annuler</button>
     <button class="shutter" id="cam-shot">Photo</button>
-    <label class="auto"><input type="checkbox" id="cam-auto" checked> auto</label>
   </div>
 </div>
 
