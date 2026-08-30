@@ -1,0 +1,37 @@
+{
+  "set": "Dragon Ball Z Super Battle",
+  "setJp": "ドラゴンボールZ 超武闘",
+  "note": "CHECKLIST FACTICE (v1) — a remplacer par la vraie liste des Parts 1-7.",
+  "rarities": ["Regular", "Prism", "Special"],
+  "cards": [
+    { "id": "sb-p1-001-r", "part": "Part 1", "no": "1",  "name": "Son Goku",            "nameJp": "孫悟空",        "rarity": "Regular" },
+    { "id": "sb-p1-001-p", "part": "Part 1", "no": "1",  "name": "Son Goku",            "nameJp": "孫悟空",        "rarity": "Prism"   },
+    { "id": "sb-p1-002-r", "part": "Part 1", "no": "2",  "name": "Son Gohan",           "nameJp": "孫悟飯",        "rarity": "Regular" },
+    { "id": "sb-p1-003-r", "part": "Part 1", "no": "3",  "name": "Piccolo",             "nameJp": "ピッコロ",      "rarity": "Regular" },
+    { "id": "sb-p1-004-r", "part": "Part 1", "no": "4",  "name": "Vegeta",              "nameJp": "ベジータ",      "rarity": "Regular" },
+    { "id": "sb-p1-004-p", "part": "Part 1", "no": "4",  "name": "Vegeta",              "nameJp": "ベジータ",      "rarity": "Prism"   },
+    { "id": "sb-p1-005-r", "part": "Part 1", "no": "5",  "name": "Krillin",             "nameJp": "クリリン",      "rarity": "Regular" },
+    { "id": "sb-p1-006-r", "part": "Part 1", "no": "6",  "name": "Trunks",              "nameJp": "トランクス",    "rarity": "Regular" },
+    { "id": "sb-p1-007-r", "part": "Part 1", "no": "7",  "name": "Freezer",             "nameJp": "フリーザ",      "rarity": "Regular" },
+    { "id": "sb-p1-007-p", "part": "Part 1", "no": "7",  "name": "Freezer",             "nameJp": "フリーザ",      "rarity": "Prism"   },
+    { "id": "sb-p1-008-s", "part": "Part 1", "no": "8",  "name": "Carte checklist",     "nameJp": "チェックリスト", "rarity": "Special" },
+
+    { "id": "sb-p2-001-r", "part": "Part 2", "no": "1",  "name": "Son Goku SSJ",        "nameJp": "超サイヤ人 孫悟空", "rarity": "Regular" },
+    { "id": "sb-p2-001-p", "part": "Part 2", "no": "1",  "name": "Son Goku SSJ",        "nameJp": "超サイヤ人 孫悟空", "rarity": "Prism"   },
+    { "id": "sb-p2-002-r", "part": "Part 2", "no": "2",  "name": "Cell",                "nameJp": "セル",          "rarity": "Regular" },
+    { "id": "sb-p2-002-p", "part": "Part 2", "no": "2",  "name": "Cell",                "nameJp": "セル",          "rarity": "Prism"   },
+    { "id": "sb-p2-003-r", "part": "Part 2", "no": "3",  "name": "Vegeta SSJ",          "nameJp": "超サイヤ人 ベジータ", "rarity": "Regular" },
+    { "id": "sb-p2-004-r", "part": "Part 2", "no": "4",  "name": "Trunks SSJ",          "nameJp": "超サイヤ人 トランクス", "rarity": "Regular" },
+    { "id": "sb-p2-005-r", "part": "Part 2", "no": "5",  "name": "Android 18",          "nameJp": "人造人間18号",   "rarity": "Regular" },
+    { "id": "sb-p2-006-r", "part": "Part 2", "no": "6",  "name": "Android 17",          "nameJp": "人造人間17号",   "rarity": "Regular" },
+    { "id": "sb-p2-007-r", "part": "Part 2", "no": "7",  "name": "Piccolo",             "nameJp": "ピッコロ",      "rarity": "Regular" },
+
+    { "id": "sb-p3-001-r", "part": "Part 3", "no": "1",  "name": "Gohan SSJ2",          "nameJp": "超サイヤ人2 孫悟飯", "rarity": "Regular" },
+    { "id": "sb-p3-001-p", "part": "Part 3", "no": "1",  "name": "Gohan SSJ2",          "nameJp": "超サイヤ人2 孫悟飯", "rarity": "Prism"   },
+    { "id": "sb-p3-002-r", "part": "Part 3", "no": "2",  "name": "Cell Perfect",        "nameJp": "完全体セル",     "rarity": "Regular" },
+    { "id": "sb-p3-002-p", "part": "Part 3", "no": "2",  "name": "Cell Perfect",        "nameJp": "完全体セル",     "rarity": "Prism"   },
+    { "id": "sb-p3-003-r", "part": "Part 3", "no": "3",  "name": "Son Goku",            "nameJp": "孫悟空",        "rarity": "Regular" },
+    { "id": "sb-p3-004-r", "part": "Part 3", "no": "4",  "name": "Mr. Satan",           "nameJp": "ミスター・サタン", "rarity": "Regular" },
+    { "id": "sb-p3-005-s", "part": "Part 3", "no": "5",  "name": "Carte checklist",     "nameJp": "チェックリスト", "rarity": "Special" }
+  ]
+}

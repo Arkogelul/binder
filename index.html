@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#232323">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="assets/icon.svg">
+<link rel="apple-touch-icon" href="assets/icon-192.png">
+<title>Binder</title>
+<style>
+  :root{
+    --fond:#232323; --panneau:#1e1e1e; --carte:#2b2b2b; --bordure:#3a3a3a;
+    --accent:#3794ff; --texte:#e0e0e0; --texte2:#8a8a8a;
+    --ok:#66bb6a; --manque:#ff5252; --prism:#ba68c8; --special:#ffb74d;
+    --or:#e0b64d;
+  }
+  *{box-sizing:border-box;overflow-wrap:anywhere}
+  html,body{margin:0;max-width:100%;overflow-x:hidden}
+  body{background:var(--fond);color:var(--texte);
+    font:15px/1.45 "Segoe UI",system-ui,-apple-system,sans-serif;
+    -webkit-tap-highlight-color:transparent}
+  .wrap{max-width:820px;margin:0 auto;padding:10px 12px 90px}
+  a{color:var(--accent)}
+  button,input,select,textarea{font:inherit;color:var(--texte)}
+  input,select,textarea{background:var(--carte);border:1px solid var(--bordure);
+    border-radius:6px;padding:8px 9px;width:100%}
+  button{background:var(--carte);border:1px solid var(--bordure);border-radius:7px;
+    padding:9px 12px;cursor:pointer}
+  button:active{opacity:.6}
+  button.primary{border-color:var(--accent);color:var(--accent);font-weight:bold}
+
+  header{display:flex;align-items:center;gap:10px;padding:6px 2px 10px}
+  header h1{font-size:18px;margin:0;letter-spacing:1px}
+  header .sync{margin-left:auto;font-size:11px;color:var(--texte2);text-align:right;
+    cursor:pointer;line-height:1.3}
+  header .sync b{color:var(--accent)}
+  header .sync.dirty b{color:var(--special)}
+  header .sync.err b{color:var(--manque)}
+
+  nav{position:fixed;left:0;right:0;bottom:0;display:flex;gap:2px;
+    background:var(--panneau);border-top:1px solid var(--bordure);z-index:20;
+    padding:4px 4px calc(4px + env(safe-area-inset-bottom))}
+  nav button{flex:1;background:transparent;border:none;border-radius:6px;
+    padding:8px 2px;font-size:11px;color:var(--texte2);display:flex;
+    flex-direction:column;align-items:center;gap:2px}
+  nav button .ic{font-size:17px}
+  nav button[aria-selected="true"]{color:var(--accent)}
+
+  .bar{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+  .bar>*{flex:1 1 30%;min-width:0}
+  .bar input[type=search]{flex:1 1 100%}
+
+  .prog{background:var(--panneau);border:1px solid var(--bordure);border-radius:8px;
+    padding:10px 12px;margin-bottom:10px}
+  .prog .lbl{display:flex;justify-content:space-between;font-size:12px;color:var(--texte2)}
+  .prog .track{height:8px;background:#111;border-radius:4px;margin-top:6px;overflow:hidden}
+  .prog .fill{height:100%;background:var(--accent)}
+
+  .grp{margin:14px 0 6px;font-size:12px;letter-spacing:.5px;color:var(--texte2);
+    text-transform:uppercase;display:flex;justify-content:space-between;align-items:end}
+  .grp .n{color:var(--accent);font-weight:bold}
+
+  .card{display:flex;align-items:center;gap:10px;background:var(--carte);
+    border:1px solid var(--bordure);border-radius:9px;padding:8px 9px;margin:6px 0}
+  .card.owned{border-left:4px solid var(--ok)}
+  .card:not(.owned){border-left:4px solid var(--manque)}
+  .card .thumb{width:42px;height:58px;flex:none;border-radius:4px;background:#111;
+    background-size:cover;background-position:center;border:1px solid var(--bordure);
+    display:flex;align-items:center;justify-content:center;color:var(--texte2);font-size:9px}
+  .card .mid{flex:1;min-width:0}
+  .card .nm{font-weight:600}
+  .card .sub{font-size:11px;color:var(--texte2);margin-top:1px}
+  .tag{border:1px solid;border-radius:4px;padding:0 5px;font-size:10px;font-weight:bold;
+    line-height:16px;display:inline-block;margin-left:4px}
+  .tag.Prism{color:var(--prism);border-color:var(--prism)}
+  .tag.Regular{color:var(--texte2);border-color:var(--texte2)}
+  .tag.Special{color:var(--special);border-color:var(--special)}
+  .tag.wish{color:var(--special);border-color:var(--special)}
+  .card .right{display:flex;align-items:center;gap:8px;flex:none}
+  .qty{display:flex;align-items:center;gap:4px}
+  .qty button{width:30px;height:30px;padding:0;font-size:16px;border-radius:6px}
+  .qty span{min-width:16px;text-align:center;font-variant-numeric:tabular-nums}
+  .have{width:34px;height:34px;padding:0;border-radius:8px;font-size:16px}
+  .have.on{background:var(--ok);border-color:var(--ok);color:#0a1c0d}
+  .price{font-size:11px;color:var(--texte2);font-family:Consolas,monospace;white-space:nowrap}
+  .eur{color:var(--texte2);font-size:.82em}
+
+  .vide{color:var(--texte2);text-align:center;padding:40px 10px}
+
+  /* feuille de detail */
+  .sheet-bg{position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:30;display:none}
+  .sheet-bg.open{display:block}
+  .sheet{position:fixed;left:0;right:0;bottom:0;max-height:92vh;overflow:auto;z-index:31;
+    background:var(--panneau);border-top:2px solid var(--accent);
+    border-radius:14px 14px 0 0;padding:14px 14px calc(20px + env(safe-area-inset-bottom));
+    transform:translateY(100%);transition:transform .18s;max-width:820px;margin:0 auto}
+  .sheet.open{transform:none}
+  .sheet h2{margin:0 0 2px;font-size:17px}
+  .sheet .close{position:absolute;right:12px;top:10px;background:transparent;border:none;
+    font-size:22px;color:var(--texte2)}
+  .row{display:flex;gap:10px;margin-top:10px}
+  .row>label{flex:1;font-size:12px;color:var(--texte2)}
+  .row>label input,.row>label select{margin-top:4px}
+  .imgs{display:flex;gap:10px;margin-top:12px}
+  .imgslot{flex:1;text-align:center}
+  .imgslot .box{aspect-ratio:5/7;border:1px dashed var(--bordure);border-radius:8px;
+    background:#111;background-size:cover;background-position:center;
+    display:flex;align-items:center;justify-content:center;color:var(--texte2);
+    font-size:12px;cursor:pointer;overflow:hidden}
+  .imgslot .cap{font-size:11px;color:var(--texte2);margin-top:4px}
+  .imgslot input{display:none}
+  .seg{display:flex;gap:4px;margin-top:4px}
+  .seg button{flex:1;padding:7px 2px;font-size:12px}
+  .seg button.sel{border-color:var(--accent);color:var(--accent)}
+
+  .set{background:var(--carte);border:1px solid var(--bordure);border-radius:9px;
+    padding:12px;margin:10px 0}
+  .set h3{margin:0 0 8px;font-size:13px;color:var(--accent);letter-spacing:.5px}
+  .set label{display:block;font-size:12px;color:var(--texte2);margin-top:8px}
+  .hint{font-size:11px;color:var(--texte2);margin-top:4px}
+  .toast{position:fixed;left:50%;bottom:70px;transform:translateX(-50%);
+    background:#000;border:1px solid var(--bordure);border-radius:8px;padding:8px 14px;
+    font-size:12px;z-index:40;opacity:0;transition:opacity .2s;pointer-events:none;max-width:90%}
+  .toast.show{opacity:1}
+  [hidden]{display:none!important}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>BINDER</h1>
+    <div class="sync" id="sync" title="Synchroniser">chargement…</div>
+  </header>
+
+  <main>
+    <section id="v-coll">
+      <div class="prog" id="prog"></div>
+      <div class="bar">
+        <input type="search" id="q" placeholder="n&deg; ou nom" inputmode="search">
+        <select id="f-part"><option value="">Toutes parties</option></select>
+        <select id="f-rar"><option value="">Toutes raret&eacute;s</option></select>
+        <select id="f-stat">
+          <option value="">Tout</option>
+          <option value="miss">Manquantes</option>
+          <option value="own">Poss&eacute;d&eacute;es</option>
+          <option value="dup">Doublons</option>
+          <option value="wish">Wishlist</option>
+        </select>
+      </div>
+      <div id="list"></div>
+    </section>
+
+    <section id="v-want" hidden>
+      <p class="hint">Les cartes manquantes, group&eacute;es par partie &mdash; ta liste de courses.
+        Bouton <b>Partager</b> pour l'envoyer / la montrer.</p>
+      <button id="share-want">Partager la liste</button>
+      <div id="wantlist"></div>
+    </section>
+
+    <section id="v-dup" hidden>
+      <p class="hint">Ce que tu as en double &mdash; pour vendre / &eacute;changer.</p>
+      <div id="duplist"></div>
+    </section>
+
+    <section id="v-sum" hidden>
+      <div id="summary"></div>
+    </section>
+
+    <section id="v-set" hidden>
+      <div class="set">
+        <h3>Synchronisation GitHub</h3>
+        <label>Propri&eacute;taire (owner)<input id="s-owner" placeholder="Arkogelul"></label>
+        <label>D&eacute;p&ocirc;t priv&eacute; des donn&eacute;es<input id="s-repo" placeholder="binder-collection"></label>
+        <label>Fichier<input id="s-path" placeholder="collection.json"></label>
+        <label>Jeton (fine-grained, Contents: read/write sur ce d&eacute;p&ocirc;t)
+          <input id="s-token" type="password" placeholder="github_pat_..."></label>
+        <div class="hint">Le jeton reste sur cet appareil (stockage local). Rien d'autre ne quitte le t&eacute;l&eacute;phone.</div>
+        <div class="seg" style="margin-top:10px">
+          <button id="btn-pull">Tirer</button>
+          <button id="btn-push" class="primary">Pousser</button>
+        </div>
+      </div>
+
+      <div class="set">
+        <h3>Taux Yen &rarr; Euro</h3>
+        <label>1 &yen; = <input id="s-rate" type="number" step="0.0001" style="width:auto;display:inline-block"> &euro;</label>
+      </div>
+
+      <div class="set">
+        <h3>Sauvegarde locale</h3>
+        <div class="seg">
+          <button id="btn-export">Exporter (.json)</button>
+          <button id="btn-import">Importer</button>
+        </div>
+        <input id="file-import" type="file" accept="application/json" hidden>
+        <div class="hint" id="stat-local"></div>
+      </div>
+
+      <div class="set">
+        <h3>Checklist</h3>
+        <div class="hint" id="stat-check"></div>
+        <button id="btn-reload-check" style="margin-top:8px">Recharger la checklist</button>
+      </div>
+    </section>
+  </main>
+</div>
+
+<nav id="nav">
+  <button data-v="coll" aria-selected="true"><span class="ic">&#9635;</span>Collection</button>
+  <button data-v="want"><span class="ic">&#128722;</span>Manquantes</button>
+  <button data-v="dup"><span class="ic">&#8942;&#8942;</span>Doublons</button>
+  <button data-v="sum"><span class="ic">&#931;</span>R&eacute;sum&eacute;</button>
+  <button data-v="set"><span class="ic">&#9881;</span>R&eacute;glages</button>
+</nav>
+
+<div class="sheet-bg" id="sheet-bg"></div>
+<div class="sheet" id="sheet"></div>
+<div class="toast" id="toast"></div>
+
+<script src="app.js"></script>
+</body>
+</html>
